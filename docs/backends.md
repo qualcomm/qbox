@@ -149,3 +149,39 @@ completing the bidirectional data path. The same pattern
 applies when using `char_backend_socket` or `char_backend_file`
 -- simply replace the backend instance name and set the
 appropriate CCI parameters.
+
+## i2c_multi_slave_backend
+
+Register-file I2C slaves for a biflow I2C master. One socket is
+created for every configured 7-bit address, and each slave has
+256 byte registers and a register pointer:
+
+- a write sets the pointer from its first byte and stores the
+  following bytes from there;
+- a read returns `data_length` bytes from the pointer and
+  advances it;
+- a combined write/read (command 3) performs the write, then
+  the read.
+
+A transaction carries `streaming_width` bytes, as for the other
+biflow backends.
+
+### CCI Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `slave_addresses` | `vector<unsigned int>` | `[]` | 7-bit slave addresses, one socket is created for each |
+
+### Socket
+
+| Name | Type |
+|------|------|
+| `backend_socket_<address>` | `gs::biflow_socket` (biflow), one per entry of `slave_addresses` |
+
+The sockets are bound by the I2C master's platform configuration,
+not by hand. In QQVP, the `qup.lua` helpers bind each socket to the
+matching `backend_socket_<address>` of the selected QUP:
+
+```lua
+{irq = 586, backend = i2c_multi_slave_backend{"i2c", 4, slave_addresses = {0x08, 0x12, 0x40}}},
+```
