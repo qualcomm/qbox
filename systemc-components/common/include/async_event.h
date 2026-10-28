@@ -38,7 +38,7 @@ public:
 
     void notify()
     {
-        if (tid == std::this_thread::get_id()) {
+        if (tid == std::this_thread::get_id() && sc_core::sc_is_running()) {
             sc_core::sc_event::notify();
         } else {
             notify(sc_core::SC_ZERO_TIME);
