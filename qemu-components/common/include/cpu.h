@@ -23,9 +23,10 @@
 #include <libgssync.h>
 
 #include "device.h"
+#include "libqemu-cxx/libqemu-cxx.h"
 #include "ports/initiator.h"
-#include "tlm-extensions/qemu-cpu-hint.h"
 #include "ports/qemu-target-signal-socket.h"
+#include "tlm-extensions/qemu-cpu-hint.h"
 
 class QemuCpu;
 
@@ -147,6 +148,12 @@ protected:
         void free() override { /* leave my extension alone, TLM */ }
     };
 
+    enum class ResetState : std::uint8_t {
+        none,        // not in reset
+        start_reset, // reset asserted and job queued on the vCPU
+        hold_reset,  // reset kept held, CPU is paused (stop/stopped state in QEMU)
+    };
+
     gs::runonsysc m_on_sysc;
     std::shared_ptr<qemu::Timer> m_deadline_timer;
     bool m_coroutines;
@@ -165,7 +172,7 @@ protected:
     std::shared_ptr<gs::tlm_quantumkeeper_extended> m_qk;
     std::atomic<bool> m_finished = false;
     std::atomic<bool> m_started = false;
-    enum { none, start_reset, hold_reset, finish_reset } m_resetting = none;
+    std::atomic<ResetState> m_resetting{ ResetState::none };
     gs::async_event m_start_reset_done_ev;
 
     std::mutex m_can_delete;
@@ -665,24 +672,31 @@ public:
         }
     }
 
-    /* NB _MUST_ be called from an SC_THREAD */
-    void reset_cb(const bool& val)
+    /* During simulation, MUST be called from an SC_THREAD (release may wait). */
+    void reset_cb(const bool& reset_requested)
     {
-        /* Assume this is on the SystemC thread, so no race condition issues */
+        /* Called on SystemC, but the queued job can run concurrently on a vCPU thread. */
         if (m_finished) return;
 
-        if (val) {
-            if (m_resetting != none) return; // dont double reset!
+        if (!m_started) {
+            // this can be reached before start_of_simulation, remember reset is held
+            // if reset have been requested.
+            m_resetting.store(reset_requested ? ResetState::hold_reset : ResetState::none);
+            return;
+        }
+
+        if (reset_requested) {
+            if (m_resetting.load() != ResetState::none) return; // dont double reset!
             SCP_WARN(())("Start reset");
-            m_resetting = start_reset;
+            m_resetting.store(ResetState::start_reset);
             m_cpu.async_safe_run(make_tracked_async_job([this] {
                 m_cpu.reset(true);
-                m_resetting = hold_reset;
+                m_resetting.store(ResetState::hold_reset);
                 m_start_reset_done_ev.async_notify();
             })); // start the reset (which will pause the CPU)
         } else {
-            if (m_resetting == none) return; // dont finish a finished reset!
-            while (m_resetting == start_reset) {
+            if (m_resetting.load() == ResetState::none) return; // dont finish a finished reset!
+            while (m_resetting.load() == ResetState::start_reset) {
                 SCP_WARN(())("Hold reset");
                 /*
                  * Kick under the BQL. qemu_cpu_kick() broadcasts the vCPU's
@@ -707,7 +721,7 @@ public:
             m_cpu.reset(false); // call the end-of-reset (which will unpause the CPU)
             m_time_sync->on_reset_finish();
             SCP_WARN(())("Finished reset");
-            m_resetting = none;
+            m_resetting.store(ResetState::none);
         }
         m_time_sync->on_kick_notify();
     }
@@ -733,11 +747,20 @@ public:
         m_quantum_ns = int64_t(tlm_utils::tlm_quantumkeeper::get_global_quantum().to_seconds() * 1e9);
 
         QemuDevice::start_of_simulation();
+
+        // reset may be held before simulation starts, through reset_cb
+        const bool reset_held = m_resetting.load() == ResetState::hold_reset;
+        if (reset_held) {
+            SCP_WARN(())("simulation started with reset held");
+            qemu::IothreadLockGuard iothread_lock(m_inst.get());
+            m_cpu.halt(true);
+        }
+
         if (m_inst.get_tcg_mode() == QemuInstance::TCG_SINGLE) {
-            if (m_inst.can_run()) {
+            if (!reset_held && m_inst.can_run()) {
                 m_time_sync->on_qk_start();
             }
-        } else if (!m_coroutines) {
+        } else if (!m_coroutines && !reset_held) {
             /*
              * In MTTCG mode, start the QK to register a suspending channel
              * with the SystemC kernel. Without this, async_suspend() returns
@@ -758,8 +781,12 @@ public:
              * ever calls sync_with_kernel() (where start() was previously
              * first called), leaving no suspending events and causing
              * premature simulation exit due to starvation.
+             * do not do this while reset is held: the CPU will not sync
+             * until released
              */
-            m_time_sync->on_qk_start();
+            if (!reset_held) {
+                m_time_sync->on_qk_start();
+            }
 
             /* Prepare the CPU for its first run and release it
              * Hold BQL to synchronize with the vCPU thread's idle-wait loop

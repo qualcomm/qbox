@@ -18,5 +18,6 @@ qbox_add_cpu_aarch64_test(aarch64-dmi-test-async-inval       100 dmi-test-async-
 qbox_add_cpu_aarch64_test(halt-tests                         100 halt-tests.cc)
 qbox_add_cpu_aarch64_test(reset-test-system                  100 reset-test-system.cc)
 qbox_add_cpu_aarch64_test(reset-test-cpu                     100 reset-test-cpu.cc)
+qbox_add_cpu_aarch64_test(aarch64-reset-on-start              20 reset-on-start.cc FIRMWARE simple-write-test)
 qbox_add_cpu_aarch64_test(aarch64-smmu-router-stress-test-v2 100 smmu-router-stress-test-v2.cc)
-qbox_add_cpu_aarch64_test(aarch64-smmu500-secure-attrs        100 smmu500-secure-attrs.cc)
+qbox_add_cpu_aarch64_test(aarch64-smmu500-secure-attrs       100 smmu500-secure-attrs.cc)
