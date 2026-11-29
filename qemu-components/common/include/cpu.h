@@ -411,15 +411,19 @@ protected:
             }
         }
 
-        if (m_started) {
-            m_cpu.set_soft_stopped(false);
-        }
         /*
          * The QEMU CPU loop expect us to enter it with the iothread mutex locked.
          * It is then unlocked when we come back from the CPU loop, in
          * sync_with_kernel().
+         *
+         * soft_stopped is updated under the BQL so that it is serialized with
+         * end_of_simulation(), which sets it for good once m_finished is set.
+         * Once shutting down, never clear it again.
          */
         m_inst.get().lock_iothread();
+        if (m_started && !m_finished) {
+            m_cpu.set_soft_stopped(false);
+        }
     }
 
     /*
@@ -614,6 +618,16 @@ public:
          * SystemC thread, or potentially another CPU that wont get the chance to exit)
          */
         m_cpu.halt(true);
+
+        /*
+         * The CPU thread is going away and will not run guest code anymore.
+         * Mark the CPU as (soft) stopped so QEMU treats it as quiescent: other
+         * devices (e.g. an SMMU invalidating its IOMMU notifiers in their own
+         * end_of_simulation()) may still flush this CPU's TLB from the SystemC
+         * thread once the CPU thread has exited, and QEMU asserts that the CPU
+         * is either the current thread or stopped when doing so.
+         */
+        m_cpu.set_soft_stopped(true);
 
         m_inst.get().unlock_iothread();
         m_cpu.kick(); // Just in case the CPU is currently in the big lock waiting
