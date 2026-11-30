@@ -484,6 +484,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
     local qli_pas_boot = (rawget(_G, "QLI_PAS_BOOT") == true)
     local jtlb_size = cfgtable[12];
     local dma_jtlb_size = cfgtable[61] or 0;
+    local dma_version = cfgtable[27];
     local vtcm_base = cfgtable[15] << 16;
     local vtcm_size_kb = cfgtable[16];
     local machine_has_coproc = cfgtable[13] ~= 0;
@@ -594,6 +595,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
             vp_mode = is_vp_mode;
             enable_semihosting = false;
             htid = th;
+            dma_version = dma_version;
             mem = {bind = "&router.target_socket"};
             insn_per_second = 1000000000;
         };

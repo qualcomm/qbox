@@ -62,6 +62,9 @@ public:
                               "Start and reset the CPU "
                               "in powered-off state")
         , p_htid("htid", 0, "hardware thread id of this CPU (unique within the subsystem)")
+        , p_dma_version("dma_version", UINT32_MAX,
+                        "user DMA architecture version (config table DMA_VERSION); "
+                        "leave unset for a core without the engine")
         , p_isdben_trusted("isdben_trusted", true, "isdben trusted")
         , p_isdben_secure("isdben_secure", true, "isdben secure")
         , p_hex_greg(hex_greg)
@@ -97,6 +100,9 @@ public:
         cpu.set_prop_bool("virtual-platform-mode", p_vp_mode);
         cpu.set_prop_bool("enable-semihosting", p_semihosting);
         cpu.set_prop_int("htid", p_htid);
+        if (p_dma_version != UINT32_MAX) {
+            cpu.set_prop_int("dma-version", p_dma_version);
+        }
         if (p_hex_greg) {
             p_hex_greg->before_end_of_elaboration();
             qemu::Device hex_greg_dev = p_hex_greg->get_qemu_dev();
@@ -139,6 +145,7 @@ public:
     cci::cci_param<bool> p_start_powered_off;
     cci::cci_param<std::string> p_dsp_arch;
     cci::cci_param<uint32_t> p_htid;
+    cci::cci_param<uint32_t> p_dma_version;
     cci::cci_param<bool> p_isdben_trusted;
     cci::cci_param<bool> p_isdben_secure;
 };
