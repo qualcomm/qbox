@@ -700,6 +700,7 @@ public:
         }
         for (uint32_t i = 0; i < num_cpus; ++i) {
             (i % 2 == 0 ? m_sub_a : m_sub_b).attach(m_cpus[i], i / 2);
+            m_cpus[i].p_dma_version = 8;
         }
 
         for (uint32_t i = 0; i < num_cpus; ++i) {
