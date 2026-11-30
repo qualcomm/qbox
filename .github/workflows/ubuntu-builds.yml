@@ -4,10 +4,14 @@ on: [ pull_request, push, workflow_dispatch, workflow_call ]
 
 jobs:
   build:
+    # Ubuntu 26.04 is new; ignore its failures for now.  The job-level setting
+    # keeps the workflow green, and the one on the build steps keeps the job
+    # and its check green too, instead of showing a red mark on the PR.
+    continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-24.04 ]
+        os: [ ubuntu-24.04, ubuntu-26.04 ]
         preset: [ gcc, gcc-debug, clang, clang-debug, clang-lto ]
 
     runs-on: "${{ matrix.os }}"
@@ -19,14 +23,17 @@ jobs:
         run: sudo scripts/install_dependencies.sh
 
       - name: Configure
+        continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
         run: >
           cmake --preset "${{ matrix.preset }}"
           -DLIBQEMU_TARGETS="aarch64;hexagon"
 
       - name: Build
+        continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
         run: cmake --build --preset "${{ matrix.preset }}" --parallel $(nproc)
 
       - name: Test
+        continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
         run: ctest --preset "${{ matrix.preset }}"
 
       - name: Install qbox
