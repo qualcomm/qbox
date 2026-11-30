@@ -12,7 +12,7 @@ Browse the [documentation hub](docs/README.md) for build, platform, configuratio
 
 ## Quick start
 
-For the Ubuntu 24.04 CI-configured preset recipe, install dependencies, then configure, build, and test:
+For the Ubuntu 24.04/26.04 CI-configured preset recipe, install dependencies, then configure, build, and test:
 
 ```bash
 sudo scripts/install_dependencies.sh

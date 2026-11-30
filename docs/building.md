@@ -24,14 +24,14 @@ packages do not replace required host development libraries. There is no
 
 | Platform/version | Installer/configuration status | Qualification |
 |---|---|---|
-| Ubuntu 24.04 | In the Linux CI matrix | CI workflow configuration, not proof of a successful run |
+| Ubuntu 24.04 and 26.04 | In the Linux CI matrix | CI workflow configuration, not proof of a successful run |
 | Windows 11 ARM64, MSYS2 CLANGARM64 | In the Windows CI workflow with preset `clang` | Configured CI variant; not proof of a successful run |
 | Windows x86_64, MSYS2 UCRT64 | Packages and `win-gcc*` presets are defined | UCRT64 workflow variant is commented out as unstable; no CI build is configured |
 | macOS 15 and 26 | Installer and macOS CI matrix support these versions | CI workflow configuration, not proof of a successful run |
 | macOS 14 | Not accepted by the current dependency script | Do not treat older README text as current installer support |
 
-Ubuntu CI configures `gcc`, `gcc-debug`, `clang`, and `clang-debug` on both
-Ubuntu versions. It configures `clang-lto` only on Ubuntu 24.04. macOS CI
+Ubuntu CI configures `gcc`, `gcc-debug`, `clang`, `clang-debug`, and
+`clang-lto` on both Ubuntu versions. macOS CI
 configures `mac` and `mac-debug` on macOS 15 and 26. Windows CI configures the
 generic `clang` preset only in CLANGARM64. Other `win-gcc*` and `win-clang*`
 presets exist in CMake, but are not current Windows CI configurations.
