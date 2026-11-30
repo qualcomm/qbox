@@ -24,8 +24,7 @@ packages do not replace required host development libraries. There is no
 
 | Platform/version | Installer/configuration status | Qualification |
 |---|---|---|
-| Ubuntu 22.04 and 24.04 | In the Linux CI matrix | CI workflow configuration, not proof of a successful run |
-| Ubuntu 20.04 | Accepted by the dependency script | Not in the Linux CI matrix; build/test status is unverified |
+| Ubuntu 24.04 | In the Linux CI matrix | CI workflow configuration, not proof of a successful run |
 | Windows 11 ARM64, MSYS2 CLANGARM64 | In the Windows CI workflow with preset `clang` | Configured CI variant; not proof of a successful run |
 | Windows x86_64, MSYS2 UCRT64 | Packages and `win-gcc*` presets are defined | UCRT64 workflow variant is commented out as unstable; no CI build is configured |
 | macOS 15 and 26 | Installer and macOS CI matrix support these versions | CI workflow configuration, not proof of a successful run |
