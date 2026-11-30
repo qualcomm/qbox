@@ -4,9 +4,10 @@
 
 ## Prerequisites
 
-Use Ubuntu 22.04 or 24.04 for the Linux versions listed in the CI configuration.
-The dependency script also accepts Ubuntu 20.04, but CI does not configure that
-version. This is not evidence that all builds and tests pass on 20.04.
+Use Ubuntu 24.04, the only Linux version that is supported, in the CI
+configuration and by the dependency script. libqemu is based on QEMU 11.2, whose
+`configure` requires Python 3.12 or newer, which Ubuntu 24.04 ships. Older
+releases ship an older Python and are not supported.
 
 Install the host packages with the project script:
 
@@ -34,8 +35,7 @@ ctest --preset gcc
 
 The `gcc` preset uses Release mode. Other presets include `gcc-debug`,
 `clang`, `clang-debug`, and `clang-lto`. The Ubuntu CI matrix configures
-`gcc`, `gcc-debug`, `clang`, and `clang-debug` on Ubuntu 22.04 and 24.04. It
-configures `clang-lto` on Ubuntu 24.04 only.
+`gcc`, `gcc-debug`, `clang`, `clang-debug`, and `clang-lto` on Ubuntu 24.04.
 
 To install the built files to the prefix set by the preset, run:
 
