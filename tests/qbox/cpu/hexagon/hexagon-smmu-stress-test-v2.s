@@ -76,21 +76,20 @@ diagnostic_loop:
  * MMU INITIALIZATION
  * ============================================================================
  * Enables MMU and sets up TLB entries:
- *   - High-VA mapping: VA 0x80000000 -> PA 0x300000000 (1M pages, HSV39=1)
+ *   - High-VA mapping: VA 0x80000000 -> PA 0x300000000 (1M pages, HSV39=0)
  *   - Identity mapping: VA 0 -> PA 0 (256M pages, HSV39=0)
  */
     .globl mmu_init
 mmu_init:
     // High-VA mapping: VA 0x80000000 -> PA 0x300000000
-    // Uses 1M pages (size index 4) with HSV39=1
-    // QEMU shifts by 12 bits: PPD = (0x300000 << 1) | 1 = 0x600001
-    r0 = #0x600001
+    // Uses a legacy (HSV39=0) 1M page, size index 4: PPD is PA[..:12] shifted
+    // left by one, with the size encoded as the lowest set bit of PPD[9:0]:
+    // PPD = (0x300000 << 1) | (1 << 4) = 0x600010
+    r0 = #0x600010
     r0 = or(r0, #(0xf << 28))  // U,R,W,X permissions
-    r0 = or(r0, #(1 << 27))    // HSV39=1
 
-    r1 = #(0x800 << 0)         // VPN for VA 0x80000000
+    r1 = #(0x80000 << 0)       // VPN for VA 0x80000000
     r1 = or(r1, #(3 << 30))    // G=1, V=1
-    r1 = or(r1, #(0 << 27))    // PA4544 = 00b
 
     r3 = #0
     tlbw(r1:0, r3)
