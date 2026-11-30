@@ -504,6 +504,7 @@ protected:
 
 public:
     cci::cci_param<unsigned int> p_gdb_port;
+    cci::cci_param<bool> p_reset_is_system;
 
     /* The default memory socket. Mapped to the default CPU address space in QEMU */
     QemuInitiatorSocket<> socket;
@@ -519,6 +520,7 @@ public:
         , m_qemu_kick_ev(false)
         , m_signaled(false)
         , p_gdb_port("gdb_port", 0, "Wait for gdb connection on TCP port <gdb_port>")
+        , p_reset_is_system("reset_is_system", false, "QEMU owns architectural reset and resume for system reset")
         , socket("mem", *this, inst)
         , m_insn_per_second("insn_per_second", 1'000'000'000, "number of instructions per second in mcips mode")
         , m_coroutines(false)
@@ -675,11 +677,19 @@ public:
             if (m_resetting != none) return; // dont double reset!
             SCP_WARN(())("Start reset");
             m_resetting = start_reset;
-            m_cpu.async_safe_run(make_tracked_async_job([this] {
-                m_cpu.reset(true);
+            if (p_reset_is_system) {
+                m_time_sync->on_halt_pre(true);
+                m_inst.get().lock_iothread();
+                m_cpu.halt(true); // request stop; QEMU acknowledges it in its CPU loop
                 m_resetting = hold_reset;
-                m_start_reset_done_ev.async_notify();
-            })); // start the reset (which will pause the CPU)
+                m_inst.get().unlock_iothread();
+            } else {
+                m_cpu.async_safe_run(make_tracked_async_job([this] {
+                    m_cpu.reset(true);
+                    m_resetting = hold_reset;
+                    m_start_reset_done_ev.async_notify();
+                })); // start the reset (which will pause the CPU)
+            }
         } else {
             if (m_resetting == none) return; // dont finish a finished reset!
             while (m_resetting == start_reset) {
@@ -700,8 +710,13 @@ public:
             m_inst.get().lock_iothread();
             socket.reset(); // remove DMI's (needs BQL for memory region updates)
             m_inst.get().unlock_iothread();
-            m_cpu.reset(false); // call the end-of-reset (which will unpause the CPU)
+            if (!p_reset_is_system) {
+                m_cpu.reset(false); // call the end-of-reset (which will unpause the CPU)
+            }
             m_time_sync->on_reset_finish();
+            if (p_reset_is_system) {
+                m_time_sync->on_arm_deadline();
+            }
             SCP_WARN(())("Finished reset");
             m_resetting = none;
         }
