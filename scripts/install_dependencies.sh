@@ -16,12 +16,12 @@ if { [ -e /etc/os-release ] && OS_RELEASE="/etc/os-release"; } || \
     if [ "${ID}" = "ubuntu" ]; then
         apt update
 
-        if [ "${VERSION_ID}" = "24.04" ]; then
+        if [ "${VERSION_ID}" = "24.04" ] || [ "${VERSION_ID}" = "26.04" ]; then
             apt install cmake g++ gcc git libasio-dev libelf-dev libepoxy-dev \
                 libfdt-dev libglib2.0-dev libjpeg-turbo8-dev libpixman-1-dev libsdl2-dev \
                 libslirp-dev libasio-dev  libvirglrenderer-dev libzip-dev \
                 lld llvm meson ninja-build ocl-icd-opencl-dev python3 python3-dev \
-                python3-venv bison flex
+                python3-pexpect python3-venv bison flex
         else
             unsupported_operating_system
         fi
