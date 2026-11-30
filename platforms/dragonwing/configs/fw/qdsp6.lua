@@ -485,6 +485,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
     local jtlb_size = cfgtable[12];
     local dma_jtlb_size = cfgtable[61] or 0;
     local dma_version = cfgtable[27];
+    local hvx_contexts = cfgtable[14];
     local vtcm_base = cfgtable[15] << 16;
     local vtcm_size_kb = cfgtable[16];
     local machine_has_coproc = cfgtable[13] ~= 0;
@@ -526,6 +527,12 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
           args = {"&qemu_hex_inst"};
           num_entries = jtlb_size;
           dma_entries = dma_jtlb_size;
+        },
+
+        hexagon_hvx_contexts = {
+          moduletype = "hexagon_hvx_contexts";
+          args = {"&qemu_hex_inst"};
+          num_contexts = hvx_contexts;
         },
 
         reset = {
@@ -589,7 +596,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
     for th=0,num_threads-1 do
         local hexagon = {
             moduletype = "qemu_cpu_hexagon";
-            args = {"&qemu_hex_inst", "&hexagon_globalreg", "&l2vic", "&hexagon_tlb"};
+            args = {"&qemu_hex_inst", "&hexagon_globalreg", "&l2vic", "&hexagon_tlb", "&hexagon_hvx_contexts"};
             start_powered_off = true;
             dsp_arch=arch;
             vp_mode = is_vp_mode;
