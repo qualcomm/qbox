@@ -32,6 +32,7 @@ target_link_libraries(
     hexagon_globalreg
     hexagon_l2vic
     hexagon_tlb
+    hexagon_hvx_context
     qemu_hexagon_qtimer
 )
 

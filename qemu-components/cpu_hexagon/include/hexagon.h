@@ -21,6 +21,9 @@
 #include <hexagon_globalreg.h>
 #include <hexagon-l2vic.h>
 #include <hexagon_tlb.h>
+#include <hexagon_hvx_context.h>
+#include <hexagon_hvx_contexts.h>
+#include <vector>
 
 class qemu_cpu_hexagon : public QemuCpu
 {
@@ -28,6 +31,7 @@ class qemu_cpu_hexagon : public QemuCpu
     hexagon_globalreg* p_hex_greg;
     hexagon_l2vic* m_l2vic;
     hexagon_tlb* m_hex_tlb;
+    std::vector<hexagon_hvx_context*> m_hvx_contexts;
 
 public:
     static constexpr qemu::Target ARCH = qemu::Target::HEXAGON;
@@ -48,6 +52,17 @@ public:
         : qemu_cpu_hexagon(name, *(dynamic_cast<QemuInstance*>(o1)), dynamic_cast<hexagon_globalreg*>(o2),
                            dynamic_cast<hexagon_l2vic*>(o3), dynamic_cast<hexagon_tlb*>(o4))
     {
+    }
+    qemu_cpu_hexagon(const sc_core::sc_module_name& name, sc_core::sc_object* o1, sc_core::sc_object* o2,
+                     sc_core::sc_object* o3, sc_core::sc_object* o4, sc_core::sc_object* o5)
+        : qemu_cpu_hexagon(name, *(dynamic_cast<QemuInstance*>(o1)), dynamic_cast<hexagon_globalreg*>(o2),
+                           dynamic_cast<hexagon_l2vic*>(o3), dynamic_cast<hexagon_tlb*>(o4))
+    {
+        if (auto* contexts = dynamic_cast<hexagon_hvx_contexts*>(o5)) {
+            for (size_t i = 0; i < contexts->size(); ++i) {
+                add_hvx_context(&(*contexts)[i]);
+            }
+        }
     }
     qemu_cpu_hexagon(const sc_core::sc_module_name& name, QemuInstance& inst, hexagon_globalreg* hex_greg = nullptr,
                      hexagon_l2vic* l2vic = nullptr, hexagon_tlb* tlb = nullptr)
@@ -83,6 +98,13 @@ public:
     void set_hex_greg(hexagon_globalreg* greg) { p_hex_greg = greg; }
     void set_l2vic(hexagon_l2vic* l2vic) { m_l2vic = l2vic; }
     void set_hex_tlb(hexagon_tlb* tlb) { m_hex_tlb = tlb; }
+
+    /*
+     * Link one of the HVX contexts of the core to this CPU.  They are linked
+     * in the order they are added, which has to be the order of their
+     * SSR:XA numbers.  A CPU without any HVX context has no HVX.
+     */
+    void add_hvx_context(hexagon_hvx_context* ctx) { m_hvx_contexts.push_back(ctx); }
 
     void before_end_of_elaboration() override
     {
@@ -122,6 +144,11 @@ public:
             m_hex_tlb->before_end_of_elaboration();
             qemu::Device cpu_dev = get_qemu_dev();
             cpu_dev.set_prop_link("tlb", m_hex_tlb->get_qemu_dev());
+        }
+
+        for (size_t i = 0; i < m_hvx_contexts.size(); ++i) {
+            m_hvx_contexts[i]->before_end_of_elaboration();
+            get_qemu_dev().set_prop_link("hvx-context[" + std::to_string(i) + "]", m_hvx_contexts[i]->get_qemu_dev());
         }
     }
 
