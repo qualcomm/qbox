@@ -429,7 +429,7 @@ sized by `num_cb`), `irq_global` (initiator signal). See the
   |------|------|---------|-------------|
   | nr_frames | unsigned int | 2 | Number of timer frames |
   | nr_views | unsigned int | 1 | Number of views |
-  | cnttid | unsigned int | 0x11 | Value of CNTTID register |
+  | cnttid_N | unsigned int | 0xffffffff | Value of the CNTTID_N register (N = 0 .. ceil(nr_frames / 8) - 1); the default derives it from `nr_frames` and `nr_views` |
 
   Sockets: `socket` (target), `view_socket` (target),
   `irq` (vector of initiator signals, sized by
