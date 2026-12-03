@@ -34,12 +34,12 @@ generic_lua_model::generic_lua_model(sc_core::sc_module_name _name, sc_core::sc_
     : generic_lua_model(
           _name,
           dynamic_cast<gs::reg_router<>*>(gs::find_sc_obj(_container, std::string(_container->name()) + ".reg_router")),
-          dynamic_cast<gs::gs_memory<>*>(_reg_memory))
+          _reg_memory)
 {
 }
 
 generic_lua_model::generic_lua_model(sc_core::sc_module_name _name, gs::reg_router<>* _reg_router,
-                                     gs::gs_memory<>* _reg_memory)
+                                     sc_core::sc_object* _reg_memory)
     : sc_core::sc_module(_name)
     , initiator_socket("initiator_socket")
     , target_socket("target_socket")
@@ -55,8 +55,8 @@ generic_lua_model::generic_lua_model(sc_core::sc_module_name _name, gs::reg_rout
     if (!m_reg_router) {
         SCP_FATAL(()) << "reg_router is NULL!";
     }
-    if (!m_reg_memory) {
-        SCP_FATAL(()) << "reg_memory is NULL!";
+    if (!dynamic_cast<gs::register_reset_loader*>(m_reg_memory) && !dynamic_cast<gs::gs_memory<>*>(m_reg_memory)) {
+        SCP_FATAL(()) << "Register storage must be a register_reset_loader or gs_memory";
     }
     set_base_address();
     m_initiator_socket.bind(m_reg_router->target_socket);
@@ -284,7 +284,10 @@ void generic_lua_model::bind_register(register_info_t& regs_info)
         }
     } else {
         reg = std::make_shared<gs::gs_register<uint32_t>>(regs_info.reg_name, regs_info.reg_name, regs_info.address, 1);
-        reg->initiator_socket.bind(m_reg_memory->socket);
+        if (auto* m_loader = dynamic_cast<gs::register_reset_loader*>(m_reg_memory))
+            reg->initiator_socket.bind(m_loader->m_target_socket);
+        else
+            reg->initiator_socket.bind(dynamic_cast<gs::gs_memory<>*>(m_reg_memory)->socket);
         std::string reg_target_socket_name = std::string(this->name()) + "." + reg->get_regname() + ".target_socket";
         std::string reg_address_str = reg_target_socket_name + ".address";
         std::string reg_size_str = reg_target_socket_name + ".size";

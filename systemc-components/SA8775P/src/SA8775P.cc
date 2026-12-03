@@ -10,19 +10,18 @@
 #define _gen_str(s) #s
 
 #include "SA8775P.h"
-#include <zip.h>
+#include <limits>
+#include <sstream>
 
 namespace quic {
 
-SA8775P::SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_core::sc_object* reg_memory)
+SA8775P::SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_core::sc_object* register_storage)
     : sc_core::sc_module(_name)
     , is_shared_memories("shared_platform_memories", false,
                          "enable/disable the shared_memory property of the generated memories (default false)")
-    , p_zipfile("zipfile", "", "path of the generated platform zip archive with memory and module names information")
     , m_broker(cci::cci_get_broker())
-    , m_archive(zip_open(p_zipfile.get_value().c_str(), ZIP_RDONLY, nullptr))
     , m_router(dynamic_cast<gs::router<>*>(router))
-    , m_reg_memory(dynamic_cast<gs::gs_memory<>*>(reg_memory))
+    , m_register_storage(dynamic_cast<gs::register_reset_loader*>(register_storage))
     , reset_mem("reset_mem")
     , reset_in("reset")
 {
@@ -30,8 +29,8 @@ SA8775P::SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_c
     if (!m_router) {
         SCP_FATAL(()) << "router argument to SA8775P constructor is NULL!";
     }
-    if (!m_reg_memory) {
-        SCP_FATAL(()) << "reg_memory argument to SA8775P constructor is NULL!";
+    if (!m_register_storage) {
+        SCP_FATAL(()) << "SA8775P requires a register_reset_loader as its register storage";
     }
     auto mem_it = m_mem_addr_name_map.begin();
     std::string platform_name = std::string(this->name());
@@ -69,27 +68,20 @@ SA8775P::SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_c
         reset_mem.bind(m.reset);
     }
     m_broker.set_preset_cci_value(platform_name + ".reg_router.target_socket.address", cci::cci_value(0));
-    m_broker.set_preset_cci_value(
-        platform_name + ".reg_router.target_socket.size",
-        m_broker.get_preset_cci_value(std::string(m_reg_memory->name()) + ".target_socket.size"));
+    // Catch-all fallback; the external register store enforces its own bounds.
+    m_broker.set_preset_cci_value(platform_name + ".reg_router.target_socket.size",
+                                  cci::cci_value(std::numeric_limits<uint64_t>::max()));
     m_broker.set_preset_cci_value(platform_name + ".reg_router.target_socket.priority", cci::cci_value(2));
     m_broker.set_preset_cci_value(platform_name + ".reg_router.target_socket.relative_addresses", cci::cci_value(true));
-    m_broker.set_preset_cci_value(platform_name + ".reg_router.target_socket.lazy_init", cci::cci_value(true));
-    m_reg_router = std::make_unique<gs::reg_router<>>(
-        "reg_router", m_mod_addr_name_map, [this](bool mod_found, uint64_t mod_addr) -> void {
-            if (!mod_found || (loaded_mods.find(mod_addr) != loaded_mods.end())) {
-                return;
-            }
-            std::stringstream addr_str;
-            addr_str << "0x" << std::hex << mod_addr << ".bin";
-            std::string mod_file_name(addr_str.str());
-            addr_str << ".zip";
-            std::string compressed_mod_file_name(addr_str.str());
-            m_reg_memory->load.zip_file_load(m_archive, p_zipfile.get_value(), mod_addr, compressed_mod_file_name, 0,
-                                             m_mod_addr_name_map[mod_addr].first, true, mod_file_name);
-            loaded_mods[mod_addr] = true;
-        });
-    m_reg_router->initiator_socket(m_reg_memory->socket);
+    m_broker.set_preset_cci_value(platform_name + ".reg_router.lazy_init", cci::cci_value(true));
+    m_reg_router = std::make_unique<gs::reg_router<>>("reg_router");
+    m_register_storage->set_module_map(std::move(m_mod_addr_name_map), [](uint64_t m_address, const std::string&) {
+        std::ostringstream m_file;
+        m_file << "0x" << std::hex << m_address << ".bin";
+        const auto m_binary = m_file.str();
+        return gs::register_reset_loader::image_names{ m_binary + ".zip", m_binary };
+    });
+    m_reg_router->initiator_socket.bind(m_register_storage->m_target_socket);
     m_router->initiator_socket(m_reg_router->target_socket);
     reset_in.register_value_changed_cb([&](bool value) { do_reset(value); });
 }
@@ -97,7 +89,6 @@ void SA8775P::do_reset(bool value)
 {
     if (value) {
         SCP_WARN(()) << "Platform Reset";
-        if (loaded_mods.size() > 0) loaded_mods.clear();
     }
     for (int i = 0; i < reset_mem.size(); i++) {
         reset_mem[i]->write(value);

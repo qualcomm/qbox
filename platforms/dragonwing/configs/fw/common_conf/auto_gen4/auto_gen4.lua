@@ -114,7 +114,6 @@ platform = {
     gen_top = {
         moduletype = "SA8775P";
         args = {"&platform.router", "&platform.backup_reg_memory"};
-        zipfile = valid_file(top().."../../SA8775P.cc_config.zip");
         shared_platform_memories = IS_SHARED_MEM;
     },
 
@@ -125,8 +124,9 @@ platform = {
     },
 
     backup_reg_memory = {
-        moduletype = "gs_memory";
-        target_socket={address=0, size= PLATFORM_MAX_ADDR_SIZE};
+        moduletype = "register_reset_loader";
+        zipfile = valid_file(top().."../../SA8775P.cc_config.zip");
+        target_socket = { address = 0, size = PLATFORM_MAX_ADDR_SIZE };
     },
 
     qemu_inst_mgr = {
@@ -289,7 +289,7 @@ platform = {
 
     reset = {
         moduletype = "aoss_pmic_arb_pmic_arb_core";
-        args={"&router", "&backup_reg_memory"};
+        reg_mem_initiator = { bind = "&backup_reg_memory.target_socket" };
         target_socket = {address=0xC600000, size=0x2000000, relative_addresses=false, bind = "&router.initiator_socket";},
         reset = { bind = "HEX_RESET_SUB_STR".. -- substitute this entry with the hex_plugin reset signals string
         "QUP_RESET_SUB_STR".. -- substitute this entry with the concatenated qup reset signals in platforms conf.lua

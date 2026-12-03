@@ -24,9 +24,7 @@
 #include <vector>
 #include <memory>
 #include <map>
-#include <functional>
 
-#define ENABLE_MODULE_NAME_DBG_INFO 1
 namespace gs {
 
 template <unsigned int BUSWIDTH = DEFAULT_TLM_BUSWIDTH>
@@ -68,16 +66,6 @@ public:
             return;
         }
 
-#ifdef ENABLE_MODULE_NAME_DBG_INFO
-        uint64_t mod_addr = 0;
-        bool mod_found = false;
-        const auto& mod_name = get_module_name(trans, mod_addr, mod_found);
-        if (!mod_name.empty())
-            SCP_DEBUG(()) << "b_transport: " << txn_command_str(trans) << " to Register at address: 0x" << std::hex
-                          << trans.get_address() << " which belongs to Module: [" << mod_name << "]";
-        if (m_pre_b_transport_callback) m_pre_b_transport_callback(mod_found, mod_addr);
-#endif
-
         bool found_cb = do_callbacks(trans, delay);
         if (trans.get_response_status() >= tlm::TLM_INCOMPLETE_RESPONSE) {
             SCP_TRACEALL(()) << "call b_transport: " << txn_to_str(trans, false, found_cb);
@@ -105,16 +93,6 @@ public:
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return 0;
         }
-
-#ifdef ENABLE_MODULE_NAME_DBG_INFO
-        uint64_t mod_addr = 0;
-        bool mod_found = false;
-        const auto& mod_name = get_module_name(trans, mod_addr, mod_found);
-        if (!mod_name.empty())
-            SCP_DEBUG(()) << "transport_dbg: " << txn_command_str(trans) << " to Register at address: 0x" << std::hex
-                          << trans.get_address() << " which belongs to Module: [" << mod_name << "]";
-        if (m_pre_b_transport_callback) m_pre_b_transport_callback(mod_found, mod_addr);
-#endif
 
         if (ti->use_offset) trans.set_address(addr - ti->address);
         SCP_TRACEALL(()) << "[REG-MEM] call transport_dbg [txn]: " << scp::scp_txn_tostring(trans);
@@ -169,37 +147,6 @@ public:
         }
         return cmd;
     }
-
-#ifdef ENABLE_MODULE_NAME_DBG_INFO
-    const std::string& get_module_name(const tlm::tlm_generic_payload& trans, uint64_t& mod_addr, bool& mod_found)
-    {
-        static const std::string empty;
-        if (mod_addr_name_map.empty()) {
-            return empty;
-        }
-        uint64_t addr = trans.get_address();
-        auto search = mod_addr_name_map.equal_range(addr);
-        if (search.first != mod_addr_name_map.end() && search.first->first == addr) {
-            if ((addr - search.first->first) < search.first->second.first) {
-                mod_addr = search.first->first;
-                mod_found = true;
-                return search.first->second.second;
-            }
-        } else if (search.second != mod_addr_name_map.begin()) {
-            auto expected_node = std::prev(search.second);
-            if ((addr - expected_node->first) < expected_node->second.first) {
-                mod_addr = expected_node->first;
-                mod_found = true;
-                return expected_node->second.second;
-            } else {
-                mod_found = false;
-            }
-        } else {
-            mod_found = false;
-        }
-        return empty;
-    }
-#endif
 
     // Priority semantics match router.h: lower numeric value = higher priority
     // (0 is strongest, default when unset). Callbacks fan out to all peers at
@@ -365,19 +312,12 @@ protected:
     }
 
 public:
-    explicit reg_router(
-        const sc_core::sc_module_name& nm,
-        const std::map<uint64_t, std::pair<uint64_t, std::string>>& p_mod_addr_name_map =
-            std::map<uint64_t, std::pair<uint64_t, std::string>>(),
-        const std::function<void(bool, uint64_t)>& pre_b_transport_callback = std::function<void(bool, uint64_t)>(),
-        cci::cci_broker_handle broker = cci::cci_get_broker())
+    explicit reg_router(const sc_core::sc_module_name& nm, cci::cci_broker_handle broker = cci::cci_get_broker())
         : sc_core::sc_module(nm)
         , initiator_socket("initiator_socket", [&](std::string s) -> void { register_boundto(s); })
         , target_socket("target_socket")
         , m_broker(broker)
         , lazy_init("lazy_init", false, "Initialize the reg_router lazily (eg. during simulation rather than BEOL)")
-        , mod_addr_name_map(p_mod_addr_name_map)
-        , m_pre_b_transport_callback(pre_b_transport_callback)
     {
         SCP_DEBUG(()) << "reg_router constructed";
 
@@ -404,8 +344,6 @@ public:
 private:
     std::vector<std::shared_ptr<target_info>> mem_targets;
     std::multimap<sc_dt::uint64, std::shared_ptr<target_info>> cb_targets;
-    std::map<uint64_t, std::pair<uint64_t, std::string>> mod_addr_name_map;
-    std::function<void(bool, uint64_t)> m_pre_b_transport_callback;
     bool initialized = false;
 };
 } // namespace gs

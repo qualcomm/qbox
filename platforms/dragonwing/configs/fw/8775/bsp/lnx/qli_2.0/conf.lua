@@ -275,7 +275,7 @@ table.insert(platform.generic_lua_model_0.registers, {
 });
 
 -- PSCI mailbox consumed by the EL3 bootloader's secondary-CPU path.
--- Without these registers, mailbox reads fall through to backup_reg_memory
+-- Without these registers, mailbox reads fall through to the reset loader
 -- (notably offset 0x200) and secondary CPUs can poll forever.
 local psci_mailbox_stride = 0x20;
 for i=0,(ARM_NUM_CPUS-1) do

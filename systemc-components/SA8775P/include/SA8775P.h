@@ -15,7 +15,10 @@
 #include <cciutils.h>
 #include <module_factory_registery.h>
 #include <ports/target-signal-socket.h>
-#include <reg_model_maker/reg_model_maker.h>
+#include <gs_memory.h>
+#include <register_reset_loader.h>
+#include <reg_router.h>
+#include <router.h>
 #include <SA8775P_gen.h>
 namespace quic {
 class SA8775P : public sc_core::sc_module, public SA8775P_gen
@@ -24,14 +27,12 @@ class SA8775P : public sc_core::sc_module, public SA8775P_gen
 
 protected:
     cci::cci_param<bool> is_shared_memories;
-    cci::cci_param<std::string> p_zipfile;
 
 public:
-    SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_core::sc_object* reg_memory);
+    SA8775P(sc_core::sc_module_name _name, sc_core::sc_object* router, sc_core::sc_object* register_storage);
     cci::cci_broker_handle m_broker;
-    zip_t* m_archive;
     gs::router<>* m_router;
-    gs::gs_memory<>* m_reg_memory;
+    gs::register_reset_loader* m_register_storage;
     std::unique_ptr<gs::reg_router<>> m_reg_router;
     sc_core::sc_vector<gs::gs_memory<>> memories;
     sc_core::sc_port<sc_core::sc_signal_inout_if<bool>, 0, sc_core::SC_ZERO_OR_MORE_BOUND> reset_mem;

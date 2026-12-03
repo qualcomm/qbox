@@ -12,6 +12,7 @@
 #include <cciutils.h>
 #include <scp/report.h>
 #include <tlm>
+#include <tlm_utils/multi_passthrough_initiator_socket.h>
 #include <cciutils.h>
 #include <module_factory_registery.h>
 #include "aoss_pmic_arb_pmic_arb_core_gen.h"
@@ -54,12 +55,12 @@ class aoss_pmic_arb_pmic_arb_core : public sc_core::sc_module, public aoss_pmic_
 
 public:
     tlm_utils::multi_passthrough_target_socket<aoss_pmic_arb_pmic_arb_core> target_socket;
+    tlm_utils::multi_passthrough_initiator_socket<aoss_pmic_arb_pmic_arb_core, DEFAULT_TLM_BUSWIDTH> reg_mem_initiator;
     TargetSignalSocket<bool> reset_in;
 
     MultiInitiatorSignalSocket<> reset;
 
-    aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name name, sc_core::sc_object* _router,
-                                sc_core::sc_object* _reg_memory);
+    aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name name);
 
     void start_of_simulation()
     {

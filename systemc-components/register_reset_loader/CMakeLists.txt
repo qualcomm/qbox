@@ -1,0 +1,2 @@
+gs_create_dymod(register_reset_loader)
+target_link_libraries(register_reset_loader PRIVATE gs_memory PkgConfig::LIBZIP)

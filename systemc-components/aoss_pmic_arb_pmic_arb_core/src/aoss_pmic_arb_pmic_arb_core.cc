@@ -19,17 +19,16 @@ INCBIN(ZipArchive_aoss_pmic_arb_pmic_arb_core_, __FILE__ "_config.zip");
 
 namespace quic {
 
-aoss_pmic_arb_pmic_arb_core::aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name _name, sc_core::sc_object* _router,
-                                                         sc_core::sc_object* _reg_memory)
+aoss_pmic_arb_pmic_arb_core::aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name _name)
     : sc_core::sc_module(_name)
     , m_broker(cci::cci_get_broker())
     , m_jza(zip_open_from_source(zip_source_buffer_create(gZipArchive_aoss_pmic_arb_pmic_arb_core_Data,
                                                           gZipArchive_aoss_pmic_arb_pmic_arb_core_Size, 0, nullptr),
                                  ZIP_RDONLY, nullptr))
-    , loaded_ok(m_jza.json_read_cci(m_broker, std::string(name()) + ".pmic_arb_core_registers", true))
-    , M("pmic_arb_core_registers", m_jza, dynamic_cast<gs::router<>*>(_router),
-        dynamic_cast<gs::gs_memory<>*>(_reg_memory))
+    , loaded_ok(m_jza.json_read_cci(m_broker, std::string(name()) + ".pmic_arb_core_registers"))
+    , M("pmic_arb_core_registers", m_jza)
     , target_socket("target_socket")
+    , reg_mem_initiator("reg_mem_initiator")
     , reset_in("reset_in")
     , reset("reset")
 {
@@ -38,6 +37,7 @@ aoss_pmic_arb_pmic_arb_core::aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name
     bind_regs(M);
 
     target_socket.bind(M.target_socket);
+    M.bind_reg_mem_initiator(reg_mem_initiator);
 
     SC_METHOD(do_reset);
     sensitive << reset_ev;
@@ -51,4 +51,4 @@ aoss_pmic_arb_pmic_arb_core::aoss_pmic_arb_pmic_arb_core(sc_core::sc_module_name
 
 typedef quic::aoss_pmic_arb_pmic_arb_core aoss_pmic_arb_pmic_arb_core;
 
-void module_register() { GSC_MODULE_REGISTER_C(aoss_pmic_arb_pmic_arb_core, sc_core::sc_object*, sc_core::sc_object*); }
+void module_register() { GSC_MODULE_REGISTER_C(aoss_pmic_arb_pmic_arb_core); }

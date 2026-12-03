@@ -230,13 +230,17 @@ class proxy_data_array
 
     void check_dmi()
     {
+        const uint64_t span = p_size.get_value();
+        // Keep the full bank span for storage bounds checks, with a valid
+        // buffer for transport instrumentation that inspects the payload.
+        // This is only a DMI probe; these bytes are never written to storage.
+        std::vector<unsigned char> probe_data(span, 0);
         tlm::tlm_generic_payload m_txn;
         tlm::tlm_dmi m_dmi_data;
-        const uint64_t span = p_size.get_value();
         m_txn.set_byte_enable_length(0);
         m_txn.set_dmi_allowed(false);
         m_txn.set_command(tlm::TLM_IGNORE_COMMAND);
-        m_txn.set_data_ptr(nullptr);
+        m_txn.set_data_ptr(probe_data.data());
         m_txn.set_address(p_offset);
         m_txn.set_data_length(span);
         m_txn.set_streaming_width(span);
@@ -244,8 +248,9 @@ class proxy_data_array
         if (initiator_socket->get_direct_mem_ptr(m_txn, m_dmi_data)) {
             uint64_t start = m_dmi_data.get_start_address();
             unsigned char* ptr = m_dmi_data.get_dmi_ptr();
+            sc_assert(start <= p_offset && span && m_dmi_data.get_end_address() >= p_offset &&
+                      span - 1 <= m_dmi_data.get_end_address() - p_offset);
             ptr += (p_offset - start);
-            sc_assert(m_dmi_data.get_end_address() >= start + p_offset + span);
             m_dmi = reinterpret_cast<TYPE*>(ptr);
         }
     }

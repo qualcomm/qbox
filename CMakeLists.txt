@@ -421,12 +421,15 @@ target_include_directories(
     $<INSTALL_INTERFACE:systemc-components/router/include>
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/systemc-components/reg_router/include>
     $<INSTALL_INTERFACE:systemc-components/reg_router/include>
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/systemc-components/register_reset_loader/include>
+    $<INSTALL_INTERFACE:systemc-components/register_reset_loader/include>
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
         SystemC::systemc
         SystemC::cci-config
         scp::reporting
+        PkgConfig::LIBZIP
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
@@ -434,7 +437,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         ${CROW_DEP}
         PkgConfig::LIBELF
         Threads::Threads
-        PkgConfig::LIBZIP
         libfdt::libfdt
         PkgConfig::GLIB
         ${PYBIND11_EMBED}

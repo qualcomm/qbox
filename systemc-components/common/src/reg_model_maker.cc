@@ -15,15 +15,7 @@
 namespace gs {
 
 json_zip_archive::json_zip_archive(zip_t* archive)
-    : m_archive(archive)
-    , m_base_address_captured(false)
-    , m_base_address(0)
-    , m_parent_model_base_addr(0)
-    , m_is_platform_top(false)
-    , m_is_platform_model(false)
-    , m_max_size(0)
-    , m_router(nullptr)
-    , m_memory(nullptr)
+    : m_archive(archive), m_base_address_captured(false), m_base_address(0), m_parent_model_base_addr(0), m_max_size(0)
 {
     SCP_LOGGER_NAME().features[0] = "json_zip_archive";
     if (m_archive == nullptr) {

@@ -2568,7 +2568,6 @@ protected:
     };
     std::map<uint64_t, std::pair<uint64_t, std::string>> m_mem_addr_name_map;
     std::map<uint64_t, std::pair<uint64_t, std::string>> m_mod_addr_name_map;
-    std::unordered_map<uint64_t, bool> loaded_mods;
 };
 } // namespace quic
 

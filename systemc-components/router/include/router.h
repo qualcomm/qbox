@@ -500,12 +500,14 @@ private:
         dinfo->initiators.insert(id);
     }
 
+public:
     /**
      * @brief Registers a newly bound target socket.
      *
      * This method is called when a target socket is bound to the router's initiator_socket.
      * It creates a new `target_info` object as a `shared_ptr`, populates its initial details,
      * and adds it to the `bound_targets` vector.
+     * May also be called explicitly for hierarchical bindings that bypass bind-time discovery.
      *
      * @param s The name of the bound socket.
      */
@@ -527,6 +529,7 @@ private:
         bound_targets.push_back(ti_ptr); // Add shared_ptr to bound_targets
     }
 
+private:
     /**
      * @brief Converts a TLM generic payload into a human-readable string for logging.
      *

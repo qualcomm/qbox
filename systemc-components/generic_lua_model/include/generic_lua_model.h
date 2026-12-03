@@ -17,6 +17,7 @@
 #include <ports/target-signal-socket.h>
 #include <ports/initiator-signal-socket.h>
 #include <gs_memory.h>
+#include <register_reset_loader.h>
 #include <reg_router.h>
 #include <registers.h>
 #include <vector>
@@ -106,7 +107,7 @@ protected:
 public:
     generic_lua_model(sc_core::sc_module_name _name, sc_core::sc_object* _container, sc_core::sc_object* _reg_memory);
 
-    generic_lua_model(sc_core::sc_module_name _name, gs::reg_router<>* _reg_router, gs::gs_memory<>* _reg_memory);
+    generic_lua_model(sc_core::sc_module_name _name, gs::reg_router<>* _reg_router, sc_core::sc_object* _reg_memory);
 
     ~generic_lua_model() = default;
 
@@ -170,7 +171,7 @@ private:
         m_signals_peq;
     std::unordered_map<action_source, std::list<generic_lua_model_signal_payload>, enum_hash> m_signals_pending_list;
     gs::reg_router<>* m_reg_router;
-    gs::gs_memory<>* m_reg_memory;
+    sc_core::sc_object* m_reg_memory;
     std::vector<register_info_t> m_registers;
     std::unordered_map<uint32_t, std::unordered_map<bool, reactions_t>> m_signals;
     std::vector<reactions_t> m_start_of_sim_ts_ns;
