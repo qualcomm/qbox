@@ -704,6 +704,8 @@ private:
     // IOTLB management: insert/lookup, plus the invalidation helpers used by TLBI commands.
     void iotlb_insert(const IOTLBKey& key, const IOMMUTLBEntry& entry);
     bool iotlb_lookup(const IOTLBKey& key, IOMMUTLBEntry& entry);
+    bool iotlb_lookup_iova(uint16_t vmid, uint16_t asid, uint64_t iova, uint8_t tg, bool is_secure, uint8_t regime,
+                           IOMMUTLBEntry& entry);
     void iotlb_inv_all();               // INV = INValidate
     void iotlb_inv_asid(uint16_t asid); // drop entries matching one ASID
     void iotlb_inv_vmid(uint16_t vmid); // drop entries matching one VMID
@@ -994,14 +996,15 @@ protected:
             (cmd == tlm::TLM_READ_COMMAND && te.perm == IOMMUAccessFlags::WO)) {
             txn.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
         } else {
-            txn.set_address(te.translated_addr | (addr & SMMUV3_PAGEMASK));
+            uint64_t translated = te.translated_addr | (addr & te.addr_mask);
+            txn.set_address(translated);
 
             auto ext = std::make_unique<smmuv3_memory_attrs_extension>();
             ext->set_from_descriptor(te.descriptor, te.table_attrs);
             txn.set_extension(ext.get());
 
             SCP_INFO(()) << std::hex << "smmuv3 TBU b_transport: translate 0x" << addr << " to 0x"
-                         << (te.translated_addr | (addr & SMMUV3_PAGEMASK)) << " attrs=" << ext->to_string();
+                         << translated << " attrs=" << ext->to_string();
 
             downstream_socket->b_transport(txn, delay);
             txn.set_address(addr);
@@ -1016,7 +1019,7 @@ protected:
         bool is_secure = extract_secure(txn);
         typename smmuv3<BUSWIDTH>::IOMMUTLBEntry te = m_smmu->smmuv3_translate(txn, p_topology_id, substream_id,
                                                                                is_secure, false);
-        txn.set_address(te.translated_addr | (addr & SMMUV3_PAGEMASK));
+        txn.set_address(te.translated_addr | (addr & te.addr_mask));
         int ret = downstream_socket->transport_dbg(txn);
         txn.set_address(addr);
         return ret;
@@ -2043,6 +2046,8 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
     };
 
     if (static_cast<uint32_t>(CR0[CR0_SMMUEN]) == 0) {
+        ret.iova = 0;
+        ret.translated_addr = 0;
         ret.addr_mask = -1ULL;
         return ret;
     }
@@ -2060,6 +2065,8 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
             record_event_full(SMMUV3_EVT_F_STE_FETCH, sid, substream_id, iova, txn, 0, 0, 0, false);
             return ret;
         } else {
+            ret.iova = 0;
+            ret.translated_addr = 0;
             ret.addr_mask = -1ULL;
             return ret;
         }
@@ -2086,6 +2093,8 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
         record_event_full(SMMUV3_EVT_C_BAD_STE, sid, substream_id, iova, txn, 0, 0, 0, false);
         return ret;
     case STE_CONFIG_BYPASS:
+        ret.iova = 0;
+        ret.translated_addr = 0;
         ret.addr_mask = -1ULL;
         return ret;
     case STE_CONFIG_S1:
@@ -2095,17 +2104,9 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
             record_event_full(SMMUV3_EVT_F_CD_FETCH, sid, substream_id, iova, txn, SMMUV3_CLASS_CD, 0, 0, false);
             return ret;
         }
-        {
-            IOTLBKey lookup{ req.ste.vmid,
-                             req.cd.asid,
-                             iova & ~((1ULL << PAGE_SHIFT_4K) - 1),
-                             static_cast<uint8_t>(req.cd.tg[0]),
-                             IOTLB_LEAF_LEVEL,
-                             is_secure,
-                             iotlb_regime };
-            if (iotlb_lookup(lookup, ret)) {
-                return ret;
-            }
+        if (iotlb_lookup_iova(req.ste.vmid, req.cd.asid, iova, static_cast<uint8_t>(req.cd.tg[0]), is_secure,
+                              iotlb_regime, ret)) {
+            return ret;
         }
         {
             PtwCtx ctx;
@@ -2130,14 +2131,8 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
         }
         break;
     case STE_CONFIG_S2: {
-        IOTLBKey lookup{ req.ste.vmid,
-                         0,
-                         iova & ~((1ULL << PAGE_SHIFT_4K) - 1),
-                         static_cast<uint8_t>(req.ste.s2tg),
-                         IOTLB_LEAF_LEVEL,
-                         is_secure,
-                         iotlb_regime };
-        if (iotlb_lookup(lookup, ret)) {
+        if (iotlb_lookup_iova(req.ste.vmid, 0, iova, static_cast<uint8_t>(req.ste.s2tg), is_secure, iotlb_regime,
+                              ret)) {
             return ret;
         }
         PtwCtx ctx;
@@ -2164,17 +2159,9 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
             record_event_full(SMMUV3_EVT_F_CD_FETCH, sid, substream_id, iova, txn, SMMUV3_CLASS_CD, 0, 0, false);
             return ret;
         }
-        {
-            IOTLBKey lookup{ req.ste.vmid,
-                             req.cd.asid,
-                             iova & ~((1ULL << PAGE_SHIFT_4K) - 1),
-                             static_cast<uint8_t>(req.cd.tg[0]),
-                             IOTLB_LEAF_LEVEL,
-                             is_secure,
-                             iotlb_regime };
-            if (iotlb_lookup(lookup, ret)) {
-                return ret;
-            }
+        if (iotlb_lookup_iova(req.ste.vmid, req.cd.asid, iova, static_cast<uint8_t>(req.cd.tg[0]), is_secure,
+                              iotlb_regime, ret)) {
+            return ret;
         }
         {
             PtwCtx ctx;
@@ -2240,15 +2227,16 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
         return ret;
     }
 
-    ret.translated_addr = req.pa;
-    ret.perm = req.prot;
     ret.addr_mask = (1ULL << req.page_size) - 1;
+    ret.iova = iova & ~ret.addr_mask;
+    ret.translated_addr = req.pa & ~ret.addr_mask;
+    ret.perm = req.prot;
     ret.descriptor = req.descriptor;
     ret.table_attrs = req.tableattrs;
 
     IOTLBKey key;
     key.vmid = req.ste.vmid;
-    key.iova = iova & ~ret.addr_mask;
+    key.iova = ret.iova;
     key.level = IOTLB_LEAF_LEVEL;
     key.secure = is_secure;
     key.regime = iotlb_regime;
@@ -2286,6 +2274,33 @@ bool smmuv3<BUSWIDTH>::iotlb_lookup(const IOTLBKey& key, IOMMUTLBEntry& entry)
     if (it != m_iotlb.end()) {
         entry = it->second;
         return true;
+    }
+    return false;
+}
+
+template <unsigned int BUSWIDTH>
+bool smmuv3<BUSWIDTH>::iotlb_lookup_iova(uint16_t vmid, uint16_t asid, uint64_t iova, uint8_t tg, bool is_secure,
+                                         uint8_t regime, IOMMUTLBEntry& entry)
+{
+    constexpr uint8_t IOTLB_LEAF_LEVEL = 3;
+    std::array<uint32_t, 3> shifts{};
+    switch (tg) {
+    case CD_TG_16K:
+        shifts = { PAGE_SHIFT_16K, 25, 36 };
+        break;
+    case CD_TG_64K:
+        shifts = { PAGE_SHIFT_64K, 29, 42 };
+        break;
+    default:
+        shifts = { PAGE_SHIFT_4K, 21, 30 };
+        break;
+    }
+    for (uint32_t shift : shifts) {
+        uint64_t mask = (1ULL << shift) - 1;
+        IOTLBKey lookup{ vmid, asid, iova & ~mask, tg, IOTLB_LEAF_LEVEL, is_secure, regime };
+        if (iotlb_lookup(lookup, entry) && entry.addr_mask == mask) {
+            return true;
+        }
     }
     return false;
 }
@@ -3016,8 +3031,9 @@ void smmuv3<BUSWIDTH>::do_gatos()
         GATOS_PAR_LO[GATOS_PAR_F] = 1;
         GATOS_PAR_LO[GATOS_PAR_FST] = GATOS_PAR_FAULT_TRANSLATION;
     } else {
-        GATOS_PAR_LO = static_cast<uint32_t>(te.translated_addr);
-        GATOS_PAR_HI = static_cast<uint32_t>(te.translated_addr >> 32);
+        uint64_t gatos_pa = (te.translated_addr | (iova & te.addr_mask)) & ~SMMUV3_PAGEMASK;
+        GATOS_PAR_LO = static_cast<uint32_t>(gatos_pa);
+        GATOS_PAR_HI = static_cast<uint32_t>(gatos_pa >> 32);
         GATOS_PAR_LO[GATOS_PAR_F] = 0;
     }
 
