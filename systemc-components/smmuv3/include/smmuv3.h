@@ -709,6 +709,9 @@ private:
     void iotlb_inv_vmid(uint16_t vmid); // drop entries matching one VMID
     void iotlb_inv_iova(uint16_t vmid, uint16_t asid, uint64_t iova, uint8_t tg,
                         uint64_t addr_mask); // drop one IOVA range
+    void invalidate_all_tbu_dmi();
+    void invalidate_tbu_dmi_sid(uint32_t sid);
+    void invalidate_tbu_dmi_range(sc_dt::uint64 start, sc_dt::uint64 end);
 
     void consume_cmdq();        // drain pending entries from the (non-secure) command queue
     void consume_secure_cmdq(); // same for the Secure-world command queue
@@ -905,6 +908,7 @@ class smmuv3_tbu : public sc_core::sc_module
 {
     SCP_LOGGER();
     smmuv3<BUSWIDTH>* m_smmu;
+    std::vector<std::pair<sc_dt::uint64, sc_dt::uint64>> m_granted_dmi;
 
     // Snapshot describing one IOVA-page projection of the downstream memory map (used when serving DMI).
     struct MemoryView {
@@ -931,6 +935,30 @@ public:
     {
         if (upstream_socket.size() == 0) return;
         upstream_socket->invalidate_direct_mem_ptr(start, end);
+    }
+
+    void invalidate_all_granted_dmi()
+    {
+        auto ranges = std::move(m_granted_dmi);
+        m_granted_dmi.clear();
+        for (const auto& r : ranges) {
+            upstream_invalidate(r.first, r.second);
+        }
+    }
+
+    void invalidate_granted_dmi_range(sc_dt::uint64 start, sc_dt::uint64 end)
+    {
+        std::vector<std::pair<sc_dt::uint64, sc_dt::uint64>> hit;
+        m_granted_dmi.erase(std::remove_if(m_granted_dmi.begin(), m_granted_dmi.end(),
+                                           [&](const std::pair<sc_dt::uint64, sc_dt::uint64>& r) {
+                                               if (r.second < start || r.first > end) return false;
+                                               hit.push_back(r);
+                                               return true;
+                                           }),
+                            m_granted_dmi.end());
+        for (const auto& r : hit) {
+            upstream_invalidate(r.first, r.second);
+        }
     }
 
 protected:
@@ -1079,6 +1107,10 @@ protected:
         } else if (te.perm == IOMMUAccessFlags::WO) {
             dmi_data.allow_write();
         }
+        std::pair<sc_dt::uint64, sc_dt::uint64> granted{ new_iova_start, new_iova_end };
+        if (std::find(m_granted_dmi.begin(), m_granted_dmi.end(), granted) == m_granted_dmi.end()) {
+            m_granted_dmi.push_back(granted);
+        }
         return true;
     }
 
@@ -1171,6 +1203,7 @@ smmuv3<BUSWIDTH>::smmuv3(sc_core::sc_module_name name)
             m_cd_cache_lru.clear();
             m_stalled_txns.clear();
             m_dma_dmi_cache.clear();
+            invalidate_all_tbu_dmi();
         } else {
             start_of_simulation();
         }
@@ -1342,6 +1375,7 @@ void smmuv3<BUSWIDTH>::before_end_of_elaboration()
         uint32_t cr0 = static_cast<uint32_t>(CR0);
         SCP_INFO(()) << "SMMUv3: CR0 write = 0x" << std::hex << cr0;
         CR0ACK = cr0;
+        invalidate_all_tbu_dmi();
     });
 
     IRQ_CTRL.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) {
@@ -1395,10 +1429,17 @@ void smmuv3<BUSWIDTH>::before_end_of_elaboration()
     STRTAB_BASE_CFG.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) {
         m_ste_cache.clear();
         m_ste_cache_lru.clear();
+        invalidate_all_tbu_dmi();
     });
 
-    GBPA.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) { GBPA[GBPA_UPDATE] = 0u; });
-    S_GBPA.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) { S_GBPA[S_GBPA_UPDATE] = 0u; });
+    GBPA.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) {
+        GBPA[GBPA_UPDATE] = 0u;
+        invalidate_all_tbu_dmi();
+    });
+    S_GBPA.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) {
+        S_GBPA[S_GBPA_UPDATE] = 0u;
+        invalidate_all_tbu_dmi();
+    });
     S_INIT.post_write([this](tlm::tlm_generic_payload&, sc_core::sc_time&) {
         if (static_cast<uint32_t>(S_INIT[S_INIT_INV_ALL])) {
             m_iotlb.clear();
@@ -1409,6 +1450,7 @@ void smmuv3<BUSWIDTH>::before_end_of_elaboration()
             m_cd_cache_lru.clear();
             m_ste_cache_secure.clear();
             m_cd_cache_secure.clear();
+            invalidate_all_tbu_dmi();
             S_INIT[S_INIT_INV_ALL] = 0u;
         }
     });
@@ -2291,10 +2333,37 @@ bool smmuv3<BUSWIDTH>::iotlb_lookup(const IOTLBKey& key, IOMMUTLBEntry& entry)
 }
 
 template <unsigned int BUSWIDTH>
+void smmuv3<BUSWIDTH>::invalidate_all_tbu_dmi()
+{
+    for (auto* tbu : tbus) {
+        if (tbu) tbu->invalidate_all_granted_dmi();
+    }
+}
+
+template <unsigned int BUSWIDTH>
+void smmuv3<BUSWIDTH>::invalidate_tbu_dmi_sid(uint32_t sid)
+{
+    for (auto* tbu : tbus) {
+        if (tbu && tbu->p_topology_id.get_value() == sid) {
+            tbu->invalidate_all_granted_dmi();
+        }
+    }
+}
+
+template <unsigned int BUSWIDTH>
+void smmuv3<BUSWIDTH>::invalidate_tbu_dmi_range(sc_dt::uint64 start, sc_dt::uint64 end)
+{
+    for (auto* tbu : tbus) {
+        if (tbu) tbu->invalidate_granted_dmi_range(start, end);
+    }
+}
+
+template <unsigned int BUSWIDTH>
 void smmuv3<BUSWIDTH>::iotlb_inv_all()
 {
     m_iotlb.clear();
     m_iotlb_lru.clear();
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2308,6 +2377,7 @@ void smmuv3<BUSWIDTH>::iotlb_inv_asid(uint16_t asid)
             ++it;
         }
     }
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2321,6 +2391,7 @@ void smmuv3<BUSWIDTH>::iotlb_inv_vmid(uint16_t vmid)
             ++it;
         }
     }
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2336,6 +2407,7 @@ void smmuv3<BUSWIDTH>::iotlb_inv_iova(uint16_t vmid, uint16_t asid, uint64_t iov
             ++it;
         }
     }
+    invalidate_tbu_dmi_range(iova_masked, iova_masked | addr_mask);
 }
 
 template <unsigned int BUSWIDTH>
@@ -2501,18 +2573,22 @@ void smmuv3<BUSWIDTH>::consume_secure_cmdq()
         case CMD_OP_CFGI_STE: {
             uint32_t sid = load_le<uint32_t>(cmd.data() + CMD_SID_OFFSET);
             m_ste_cache_secure.erase(sid);
+            invalidate_tbu_dmi_sid(sid);
             break;
         }
         case CMD_OP_CFGI_STE_RANGE:
             m_ste_cache_secure.clear();
+            invalidate_all_tbu_dmi();
             break;
         case CMD_OP_CFGI_CD:
         case CMD_OP_CFGI_CD_ALL:
             m_cd_cache_secure.clear();
+            invalidate_all_tbu_dmi();
             break;
         case CMD_OP_CFGI_ALL:
             m_ste_cache_secure.clear();
             m_cd_cache_secure.clear();
+            invalidate_all_tbu_dmi();
             break;
         case CMD_OP_TLBI_NSNH_ALL:
         case CMD_OP_TLBI_NH_ALL:
@@ -2806,6 +2882,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_cfgi_ste(const uint8_t* cmd)
     uint32_t sid = load_le<uint32_t>(cmd + detail_smmuv3::CMD_SID_OFFSET);
     m_ste_cache.erase(sid);
     m_ste_cache_lru.remove(sid);
+    invalidate_tbu_dmi_sid(sid);
 }
 
 template <unsigned int BUSWIDTH>
@@ -2813,6 +2890,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_cfgi_ste_range(const uint8_t*)
 {
     m_ste_cache.clear();
     m_ste_cache_lru.clear();
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2820,6 +2898,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_cfgi_cd(const uint8_t*)
 {
     m_cd_cache.clear();
     m_cd_cache_lru.clear();
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2827,6 +2906,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_cfgi_cd_all(const uint8_t*)
 {
     m_cd_cache.clear();
     m_cd_cache_lru.clear();
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2836,6 +2916,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_cfgi_all(const uint8_t*)
     m_ste_cache_lru.clear();
     m_cd_cache.clear();
     m_cd_cache_lru.clear();
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
@@ -2889,6 +2970,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_tlbi_nh_vaa(const uint8_t* cmd)
             ++it;
         }
     }
+    invalidate_tbu_dmi_range(va_masked, va_masked | mask);
 }
 
 template <unsigned int BUSWIDTH>
@@ -2947,6 +3029,7 @@ void smmuv3<BUSWIDTH>::handle_cmd_tlbi_s2_ipa(const uint8_t* cmd)
             ++it;
         }
     }
+    invalidate_all_tbu_dmi();
 }
 
 template <unsigned int BUSWIDTH>
