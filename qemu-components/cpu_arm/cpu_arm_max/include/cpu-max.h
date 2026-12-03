@@ -23,6 +23,8 @@
 class cpu_arm_max : public QemuCpuArm
 {
 protected:
+    uint64_t m_exclusive_read_val = 0;
+
     int get_psci_conduit_val() const
     {
         if (p_psci_conduit.get_value() == "disabled") {
@@ -197,15 +199,20 @@ public:
             return;
         }
 
-        if (payload.get_command() == TLM_WRITE_COMMAND) {
+        if (payload.get_command() == TLM_READ_COMMAND) {
+            if (payload.get_response_status() == TLM_OK_RESPONSE) {
+                m_exclusive_read_val = extract_data_from_payload(payload);
+            }
+        } else if (payload.get_command() == TLM_WRITE_COMMAND) {
             auto sta = ext->get_exclusive_store_status();
 
             if (sta == ExclusiveAccessTlmExtension::EXCLUSIVE_STORE_FAILURE) {
                 uint64_t exclusive_val = arm_cpu.get_exclusive_val();
-                uint64_t mem_val = extract_data_from_payload(payload);
-                uint64_t mask = (payload.get_data_length() == 8) ? -1 : (1 << (8 * payload.get_data_length())) - 1;
+                uint64_t mem_val = m_exclusive_read_val;
+                uint64_t mask = (payload.get_data_length() == 8) ? ~0ULL
+                                                                 : ((1ULL << (8 * payload.get_data_length())) - 1);
 
-                if ((exclusive_val & mask) == mem_val) {
+                if ((exclusive_val & mask) == (mem_val & mask)) {
                     arm_cpu.set_exclusive_val(~exclusive_val);
                     exit_tb = true;
                 }
