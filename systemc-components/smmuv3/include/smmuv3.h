@@ -108,8 +108,8 @@ constexpr uint32_t GERROR_BIT_MSI_GERROR_ABT = 7;
 constexpr uint32_t S1FMT_LINEAR = 0;        // single flat array of CDs indexed by SubstreamID
 constexpr uint32_t S1FMT_4KB_L2 = 1;        // two-level table whose leaf pages are 4 KiB
 constexpr uint32_t S1FMT_64KB_L2 = 2;       // two-level table whose leaf pages are 64 KiB
-constexpr uint32_t S1FMT_4KB_L2_SPLIT = 4;  // SPLIT = how many low SubstreamID bits index the L2 (4 KiB case)
-constexpr uint32_t S1FMT_64KB_L2_SPLIT = 8; // SPLIT for the 64 KiB-leaf case
+constexpr uint32_t S1FMT_4KB_L2_SPLIT = 6;   // SPLIT = how many low SubstreamID bits index the L2 (4 KiB / 64B = 64 = 2^6)
+constexpr uint32_t S1FMT_64KB_L2_SPLIT = 10; // SPLIT for the 64 KiB-leaf case (64 KiB / 64B = 1024 = 2^10)
 
 // DESC_BIT_* = bit positions inside a 64-bit page-table DESCriptor word.
 constexpr uint32_t DESC_BIT_AF = 10; // AF = Access Flag: HW sets this on first use of a page
