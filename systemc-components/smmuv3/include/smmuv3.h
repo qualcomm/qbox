@@ -709,6 +709,8 @@ private:
     void iotlb_inv_vmid(uint16_t vmid); // drop entries matching one VMID
     void iotlb_inv_iova(uint16_t vmid, uint16_t asid, uint64_t iova, uint8_t tg,
                         uint64_t addr_mask); // drop one IOVA range
+    void iotlb_inv_iova_range(bool match_vmid, uint16_t vmid, bool match_asid, uint16_t asid, uint64_t range_start,
+                              uint64_t range_end, bool match_any_tg, uint8_t key_tg);
 
     void consume_cmdq();        // drain pending entries from the (non-secure) command queue
     void consume_secure_cmdq(); // same for the Secure-world command queue
@@ -2339,6 +2341,27 @@ void smmuv3<BUSWIDTH>::iotlb_inv_iova(uint16_t vmid, uint16_t asid, uint64_t iov
 }
 
 template <unsigned int BUSWIDTH>
+void smmuv3<BUSWIDTH>::iotlb_inv_iova_range(bool match_vmid, uint16_t vmid, bool match_asid, uint16_t asid,
+                                            uint64_t range_start, uint64_t range_end, bool match_any_tg,
+                                            uint8_t key_tg)
+{
+    for (auto it = m_iotlb.begin(); it != m_iotlb.end();) {
+        uint64_t entry_start = it->first.iova;
+        uint64_t entry_end = entry_start | it->second.addr_mask;
+        bool overlap = !(entry_end < range_start || entry_start > range_end);
+        bool vmid_ok = !match_vmid || (it->first.vmid == vmid);
+        bool asid_ok = !match_asid || (it->first.asid == asid);
+        bool tg_ok = match_any_tg || (it->first.tg == key_tg);
+        if (overlap && vmid_ok && asid_ok && tg_ok) {
+            m_iotlb_lru.remove(it->first);
+            it = m_iotlb.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+template <unsigned int BUSWIDTH>
 void smmuv3<BUSWIDTH>::consume_cmdq()
 {
     constexpr uint64_t CMDQ_BASE_LOG2_BITS_MASK = 0x1FULL;
@@ -2798,6 +2821,25 @@ inline TlbiTgDecode decode_tlbi_tg(uint8_t tlbi_tg)
         return { PAGE_SHIFT_4K, CD_TG_4K };
     }
 }
+
+struct TlbiSpan {
+    uint64_t start;
+    uint64_t end;
+    bool match_any_tg;
+    uint8_t key_tg;
+};
+
+inline TlbiSpan compute_tlbi_span(uint64_t addr, uint8_t tlbi_tg, uint8_t scale)
+{
+    if (tlbi_tg == TLBI_TG_DC) {
+        uint64_t start = addr & ~SMMUV3_PAGEMASK;
+        return { start, start | SMMUV3_PAGEMASK, true, 0 };
+    }
+    TlbiTgDecode tg = decode_tlbi_tg(tlbi_tg);
+    uint64_t mask = safe_shl1_u64(tg.page_shift + scale) - 1;
+    uint64_t start = addr & ~mask;
+    return { start, start | mask, false, tg.key_tg };
+}
 } // namespace detail_smmuv3
 
 template <unsigned int BUSWIDTH>
@@ -2856,14 +2898,17 @@ void smmuv3<BUSWIDTH>::handle_cmd_tlbi_nh_va(const uint8_t* cmd)
 {
     uint64_t word0 = load_le<uint64_t>(cmd);
     uint64_t word1 = load_le<uint64_t>(cmd + detail_smmuv3::CMD_WORD1_OFFSET);
+    uint16_t vmid = (word0 >> detail_smmuv3::CMD_WORD0_VMID_SHIFT) & detail_smmuv3::CMD_WORD0_VMID_MASK;
     uint16_t asid = (word0 >> detail_smmuv3::CMD_WORD0_ASID_SHIFT) & detail_smmuv3::CMD_WORD0_ASID_MASK;
     uint8_t tlbi_tg = (word0 >> detail_smmuv3::CMD_WORD0_TG_SHIFT) & detail_smmuv3::CMD_WORD0_TG_MASK;
     uint8_t scale = (word0 >> detail_smmuv3::CMD_WORD0_SCALE_SHIFT) & detail_smmuv3::CMD_WORD0_SCALE_MASK;
     uint64_t va = word1 & ~detail_smmuv3::CMD_VA_LOW_MASK;
 
-    detail_smmuv3::TlbiTgDecode tg = detail_smmuv3::decode_tlbi_tg(tlbi_tg);
-    uint64_t mask = safe_shl1_u64(tg.page_shift + scale) - 1;
-    iotlb_inv_iova(0, asid, va, tg.key_tg, mask);
+    detail_smmuv3::TlbiSpan span = detail_smmuv3::compute_tlbi_span(va, tlbi_tg, scale);
+    bool match_vmid = (cmd[0] == CMD_OP_TLBI_NH_VA);
+    bool match_asid = (cmd[0] == CMD_OP_TLBI_NH_VA) ||
+                      (cmd[0] == CMD_OP_TLBI_EL2_VA && static_cast<uint32_t>(CR2[CR2_E2H]) != 0);
+    iotlb_inv_iova_range(match_vmid, vmid, match_asid, asid, span.start, span.end, span.match_any_tg, span.key_tg);
 }
 
 template <unsigned int BUSWIDTH>
@@ -2871,24 +2916,14 @@ void smmuv3<BUSWIDTH>::handle_cmd_tlbi_nh_vaa(const uint8_t* cmd)
 {
     uint64_t word0 = load_le<uint64_t>(cmd);
     uint64_t word1 = load_le<uint64_t>(cmd + detail_smmuv3::CMD_WORD1_OFFSET);
+    uint16_t vmid = (word0 >> detail_smmuv3::CMD_WORD0_VMID_SHIFT) & detail_smmuv3::CMD_WORD0_VMID_MASK;
     uint8_t tlbi_tg = (word0 >> detail_smmuv3::CMD_WORD0_TG_SHIFT) & detail_smmuv3::CMD_WORD0_TG_MASK;
     uint8_t scale = (word0 >> detail_smmuv3::CMD_WORD0_SCALE_SHIFT) & detail_smmuv3::CMD_WORD0_SCALE_MASK;
     uint64_t va = word1 & ~detail_smmuv3::CMD_VA_LOW_MASK;
 
-    detail_smmuv3::TlbiTgDecode tg = detail_smmuv3::decode_tlbi_tg(tlbi_tg);
-    uint64_t mask = safe_shl1_u64(tg.page_shift + scale) - 1;
-    uint64_t va_masked = va & ~mask;
-    uint8_t key_tg = tg.key_tg;
-
-    for (auto it = m_iotlb.begin(); it != m_iotlb.end();) {
-        uint64_t entry_masked = it->first.iova & ~mask;
-        if (entry_masked == va_masked && it->first.tg == key_tg) {
-            m_iotlb_lru.remove(it->first);
-            it = m_iotlb.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    detail_smmuv3::TlbiSpan span = detail_smmuv3::compute_tlbi_span(va, tlbi_tg, scale);
+    bool match_vmid = (cmd[0] == CMD_OP_TLBI_NH_VAA);
+    iotlb_inv_iova_range(match_vmid, vmid, false, 0, span.start, span.end, span.match_any_tg, span.key_tg);
 }
 
 template <unsigned int BUSWIDTH>
@@ -2933,20 +2968,8 @@ void smmuv3<BUSWIDTH>::handle_cmd_tlbi_s2_ipa(const uint8_t* cmd)
     uint8_t scale = (word0 >> detail_smmuv3::CMD_WORD0_SCALE_SHIFT) & detail_smmuv3::CMD_WORD0_SCALE_MASK;
     uint64_t ipa = word1 & IPA_ADDR_MASK;
 
-    detail_smmuv3::TlbiTgDecode tg = detail_smmuv3::decode_tlbi_tg(tlbi_tg);
-    uint64_t mask = safe_shl1_u64(tg.page_shift + scale) - 1;
-    uint64_t ipa_masked = ipa & ~mask;
-    uint8_t key_tg = tg.key_tg;
-
-    for (auto it = m_iotlb.begin(); it != m_iotlb.end();) {
-        uint64_t entry_masked = it->first.iova & ~mask;
-        if (it->first.vmid == vmid && entry_masked == ipa_masked && it->first.tg == key_tg) {
-            m_iotlb_lru.remove(it->first);
-            it = m_iotlb.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    detail_smmuv3::TlbiSpan span = detail_smmuv3::compute_tlbi_span(ipa, tlbi_tg, scale);
+    iotlb_inv_iova_range(true, vmid, false, 0, span.start, span.end, span.match_any_tg, span.key_tg);
 }
 
 template <unsigned int BUSWIDTH>
