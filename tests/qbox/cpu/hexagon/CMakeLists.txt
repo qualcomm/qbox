@@ -30,6 +30,10 @@ target_link_libraries(
     router
     qemu_cpu_hexagon
     hexagon_globalreg
+    hexagon_l2vic
+    hexagon_tlb
+    hexagon_hvx_context
+    qemu_hexagon_qtimer
 )
 
 add_dependencies(${HEXAGON_STANDALONE_TEST_NAME} ${HEXAGON_STANDALONE_TEST_NAME}-firmware)

@@ -21,6 +21,9 @@
 #include <hexagon_globalreg.h>
 #include <hexagon-l2vic.h>
 #include <hexagon_tlb.h>
+#include <hexagon_hvx_context.h>
+#include <hexagon_hvx_contexts.h>
+#include <vector>
 
 class qemu_cpu_hexagon : public QemuCpu
 {
@@ -28,6 +31,7 @@ class qemu_cpu_hexagon : public QemuCpu
     hexagon_globalreg* p_hex_greg;
     hexagon_l2vic* m_l2vic;
     hexagon_tlb* m_hex_tlb;
+    std::vector<hexagon_hvx_context*> m_hvx_contexts;
 
 public:
     static constexpr qemu::Target ARCH = qemu::Target::HEXAGON;
@@ -49,6 +53,17 @@ public:
                            dynamic_cast<hexagon_l2vic*>(o3), dynamic_cast<hexagon_tlb*>(o4))
     {
     }
+    qemu_cpu_hexagon(const sc_core::sc_module_name& name, sc_core::sc_object* o1, sc_core::sc_object* o2,
+                     sc_core::sc_object* o3, sc_core::sc_object* o4, sc_core::sc_object* o5)
+        : qemu_cpu_hexagon(name, *(dynamic_cast<QemuInstance*>(o1)), dynamic_cast<hexagon_globalreg*>(o2),
+                           dynamic_cast<hexagon_l2vic*>(o3), dynamic_cast<hexagon_tlb*>(o4))
+    {
+        if (auto* contexts = dynamic_cast<hexagon_hvx_contexts*>(o5)) {
+            for (size_t i = 0; i < contexts->size(); ++i) {
+                add_hvx_context(&(*contexts)[i]);
+            }
+        }
+    }
     qemu_cpu_hexagon(const sc_core::sc_module_name& name, QemuInstance& inst, hexagon_globalreg* hex_greg = nullptr,
                      hexagon_l2vic* l2vic = nullptr, hexagon_tlb* tlb = nullptr)
         : QemuCpu(name, inst, "v67-hexagon")
@@ -61,18 +76,12 @@ public:
         , p_start_powered_off("start_powered_off", false,
                               "Start and reset the CPU "
                               "in powered-off state")
-        , p_sched_limit("sched_limit", true, "use sched limit")
-        , p_paranoid("paranoid_commit_state", false, "enable per-packet checks")
-        , p_subsystem_id("subsystem_id", 0, "subsystem id")
-        , p_hexagon_num_threads("hexagon_num_threads", 8,
-                                "number of hexagon threads") // THREADS_MAX in ./target/hexagon/cpu.h
+        , p_htid("htid", 0, "hardware thread id of this CPU (unique within the subsystem)")
+        , p_dma_version("dma_version", UINT32_MAX,
+                        "user DMA architecture version (config table DMA_VERSION); "
+                        "leave unset for a core without the engine")
         , p_isdben_trusted("isdben_trusted", true, "isdben trusted")
         , p_isdben_secure("isdben_secure", true, "isdben secure")
-        , p_cmdline("cmdline", "", "cmdline")
-        , p_vtcm_base_addr("vtcm_base_addr", 0, "vtcm base address")
-        , p_vtcm_size_kb("vtcm_size_kb", 0, "vtcm size in kb")
-        , p_coproc2_present("coproc2_present", false, "secondary coprocessor is present")
-        , p_hvx_contexts("hvx_contexts", 0, "number of HVX contexts")
         , p_hex_greg(hex_greg)
         , m_l2vic(l2vic)
         , m_hex_tlb(tlb)
@@ -86,8 +95,16 @@ public:
         }
     }
 
+    void set_hex_greg(hexagon_globalreg* greg) { p_hex_greg = greg; }
     void set_l2vic(hexagon_l2vic* l2vic) { m_l2vic = l2vic; }
     void set_hex_tlb(hexagon_tlb* tlb) { m_hex_tlb = tlb; }
+
+    /*
+     * Link one of the HVX contexts of the core to this CPU.  They are linked
+     * in the order they are added, which has to be the order of their
+     * SSR:XA numbers.  A CPU without any HVX context has no HVX.
+     */
+    void add_hvx_context(hexagon_hvx_context* ctx) { m_hvx_contexts.push_back(ctx); }
 
     void before_end_of_elaboration() override
     {
@@ -102,22 +119,19 @@ public:
             SCP_FATAL(())("Unrecognized Architecture Revision: " + dsp_arch);
         }
         cpu.set_prop_bool("start-powered-off", p_start_powered_off);
-        cpu.set_prop_bool("sched-limit", p_sched_limit);
         cpu.set_prop_bool("virtual-platform-mode", p_vp_mode);
         cpu.set_prop_bool("enable-semihosting", p_semihosting);
-        cpu.set_prop_bool("paranoid-commit-state", p_paranoid);
-        cpu.set_prop_int("subsystem-id", p_subsystem_id);
-        cpu.set_prop_int("thread-count", p_hexagon_num_threads);
-        cpu.set_prop_str("cmdline", p_cmdline.get_value().data());
-        cpu.set_prop_int("vtcm-base-addr", p_vtcm_base_addr);
-        cpu.set_prop_int("vtcm-size-kb", p_vtcm_size_kb);
-        cpu.set_prop_bool("coproc2-present", p_coproc2_present);
-        cpu.set_prop_int("hvx-contexts", p_hvx_contexts);
+        cpu.set_prop_int("htid", p_htid);
+        if (p_dma_version != UINT32_MAX) {
+            cpu.set_prop_int("dma-version", p_dma_version);
+        }
         if (p_hex_greg) {
             p_hex_greg->before_end_of_elaboration();
             qemu::Device hex_greg_dev = p_hex_greg->get_qemu_dev();
             qemu::Device cpu_dev = get_qemu_dev();
             cpu_dev.set_prop_link("global-regs", hex_greg_dev);
+            /* The PC the CPU starts executing from after a reset */
+            cpu_dev.set_prop_int("exec-start-addr", p_hex_greg->p_hexagon_start_addr);
         }
 
         if (m_l2vic) {
@@ -130,6 +144,11 @@ public:
             m_hex_tlb->before_end_of_elaboration();
             qemu::Device cpu_dev = get_qemu_dev();
             cpu_dev.set_prop_link("tlb", m_hex_tlb->get_qemu_dev());
+        }
+
+        for (size_t i = 0; i < m_hvx_contexts.size(); ++i) {
+            m_hvx_contexts[i]->before_end_of_elaboration();
+            get_qemu_dev().set_prop_link("hvx-context[" + std::to_string(i) + "]", m_hvx_contexts[i]->get_qemu_dev());
         }
     }
 
@@ -151,18 +170,11 @@ public:
     cci::cci_param<bool> p_vp_mode;
     cci::cci_param<bool> p_semihosting;
     cci::cci_param<bool> p_start_powered_off;
-    cci::cci_param<bool> p_sched_limit;
-    cci::cci_param<bool> p_paranoid;
     cci::cci_param<std::string> p_dsp_arch;
-    cci::cci_param<uint32_t> p_subsystem_id;
-    cci::cci_param<uint32_t> p_hexagon_num_threads;
+    cci::cci_param<uint32_t> p_htid;
+    cci::cci_param<uint32_t> p_dma_version;
     cci::cci_param<bool> p_isdben_trusted;
     cci::cci_param<bool> p_isdben_secure;
-    cci::cci_param<std::string> p_cmdline;
-    cci::cci_param<uint64_t> p_vtcm_base_addr;
-    cci::cci_param<uint32_t> p_vtcm_size_kb;
-    cci::cci_param<bool> p_coproc2_present;
-    cci::cci_param<uint32_t> p_hvx_contexts;
 };
 
 extern "C" void module_register();
