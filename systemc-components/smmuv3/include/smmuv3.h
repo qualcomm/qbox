@@ -2199,6 +2199,11 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
 
             if (!req.err) {
                 uint64_t s1_pa = req.pa;
+                IOMMUAccessFlags s1_prot = req.prot;
+                uint64_t s1_page_size = req.page_size;
+                uint64_t s1_descriptor = req.descriptor;
+                uint32_t s1_tableattrs = req.tableattrs;
+
                 PtwCtx s2ctx;
                 s2ctx.ttb[0] = req.ste.s2ttb;
                 s2ctx.tsz[0] = req.ste.s2t0sz;
@@ -2214,7 +2219,22 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
                 s2ctx.affd = req.ste.s2affd;
                 s2ctx.ha = false;
                 s2ctx.hd = req.ste.s2hd;
-                smmuv3_ptw64(s2ctx, req);
+
+                TransReq s2req;
+                s2req.iova = s1_pa;
+                s2req.access = req.access;
+                smmuv3_ptw64(s2ctx, s2req);
+                if (s2req.err) {
+                    req.err = true;
+                    req.event_type = s2req.event_type;
+                    req.fault_level = s2req.fault_level;
+                } else {
+                    req.pa = s2req.pa;
+                    req.prot = s1_prot & s2req.prot;
+                    req.page_size = std::min(s1_page_size, s2req.page_size);
+                    req.descriptor = s1_descriptor;
+                    req.tableattrs = s1_tableattrs;
+                }
             }
         }
         break;
