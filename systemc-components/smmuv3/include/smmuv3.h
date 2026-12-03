@@ -553,6 +553,23 @@ private:
         return IOTLB_REGIME_NS_EL1;
     }
 
+    static uint8_t decode_s1_tg(const CD& cd, uint64_t iova)
+    {
+        if ((iova & (1ULL << VA_SIGN_BIT_SHIFT)) == 0) {
+            return static_cast<uint8_t>(cd.tg[0]);
+        }
+        switch (cd.tg[1]) {
+        case 1:
+            return CD_TG_16K;
+        case 2:
+            return CD_TG_4K;
+        case 3:
+            return CD_TG_64K;
+        default:
+            return 0xFF;
+        }
+    }
+
     bool check_s2_startlevel(unsigned int pamax_val, int level, int inputsize, int stride)
     {
         if (level < 0) return false;
@@ -1667,6 +1684,7 @@ bool smmuv3<BUSWIDTH>::smmuv3_ptw64(PtwCtx& ctx, TransReq& req)
     constexpr uint32_t FIRSTBLOCK_4K = 1;
     constexpr uint32_t TG1_INVALID = 0xFF;
 
+    bool use_ttbr1 = false;
     if (ctx.stage == 1) {
         if ((ctx.iova & (1ULL << VA_SIGN_BIT_SHIFT)) == 0) {
             ttbr = ctx.ttb[0];
@@ -1674,6 +1692,7 @@ bool smmuv3<BUSWIDTH>::smmuv3_ptw64(PtwCtx& ctx, TransReq& req)
             tg = ctx.tg[0];
             epd = ctx.epd[0];
         } else {
+            use_ttbr1 = true;
             ttbr = ctx.ttb[1];
             tsz = ctx.tsz[1];
             epd = ctx.epd[1];
@@ -1743,8 +1762,14 @@ bool smmuv3<BUSWIDTH>::smmuv3_ptw64(PtwCtx& ctx, TransReq& req)
         else if (inputsize > (grainsize + stride))
             level = 2;
 
-        if (inputsize < INPUT_SIZE_MIN || inputsize > INPUT_SIZE_MAX ||
-            extract64(ctx.iova, inputsize, VA_BITS_TOTAL - inputsize)) {
+        if (inputsize < INPUT_SIZE_MIN || inputsize > INPUT_SIZE_MAX) {
+            req.event_type = SMMUV3_EVT_F_ADDR_SIZE;
+            req.err = true;
+            return false;
+        }
+        uint32_t top_bits = VA_BITS_TOTAL - inputsize;
+        uint64_t expected_top = use_ttbr1 ? ((1ULL << top_bits) - 1ULL) : 0ULL;
+        if (extract64(ctx.iova, inputsize, top_bits) != expected_top) {
             req.event_type = SMMUV3_EVT_F_ADDR_SIZE;
             req.err = true;
             return false;
@@ -1790,10 +1815,11 @@ bool smmuv3<BUSWIDTH>::smmuv3_ptw64(PtwCtx& ctx, TransReq& req)
     }
 
     descmask = (1ULL << grainsize) - 1;
+    uint64_t walk_iova = use_ttbr1 ? extract64(ctx.iova, 0, inputsize) : ctx.iova;
 
     do {
         unsigned int addrselectbottom = (LEVEL_LEAF - level) * stride + grainsize;
-        uint64_t index = (ctx.iova >> (addrselectbottom - STRIDE_OFFSET)) & descmask;
+        uint64_t index = (walk_iova >> (addrselectbottom - STRIDE_OFFSET)) & descmask;
         index &= ~INDEX_ALIGN_8B;
         uint64_t descaddr = ttbr | index;
 
@@ -2099,7 +2125,7 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
             IOTLBKey lookup{ req.ste.vmid,
                              req.cd.asid,
                              iova & ~((1ULL << PAGE_SHIFT_4K) - 1),
-                             static_cast<uint8_t>(req.cd.tg[0]),
+                             decode_s1_tg(req.cd, iova),
                              IOTLB_LEAF_LEVEL,
                              is_secure,
                              iotlb_regime };
@@ -2168,7 +2194,7 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
             IOTLBKey lookup{ req.ste.vmid,
                              req.cd.asid,
                              iova & ~((1ULL << PAGE_SHIFT_4K) - 1),
-                             static_cast<uint8_t>(req.cd.tg[0]),
+                             decode_s1_tg(req.cd, iova),
                              IOTLB_LEAF_LEVEL,
                              is_secure,
                              iotlb_regime };
@@ -2255,7 +2281,7 @@ typename smmuv3<BUSWIDTH>::IOMMUTLBEntry smmuv3<BUSWIDTH>::smmuv3_translate(tlm:
 
     if (req.ste.config == STE_CONFIG_S1 || req.ste.config == STE_CONFIG_NESTED) {
         key.asid = req.cd.asid;
-        key.tg = static_cast<uint8_t>(req.cd.tg[0]);
+        key.tg = decode_s1_tg(req.cd, iova);
     } else {
         key.asid = 0;
         key.tg = static_cast<uint8_t>(req.ste.s2tg);
