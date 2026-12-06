@@ -624,6 +624,7 @@ public:
      * for the m_inst.can_run calculation
      */
     bool can_run() override { return m_cpu.can_run(); }
+    bool is_cpu() const override { return true; }
 
     void retrieve_qemu_cpu()
     {

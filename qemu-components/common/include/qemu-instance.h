@@ -9,6 +9,7 @@
 #ifndef LIBQBOX_QEMU_INSTANCE_H_
 #define LIBQBOX_QEMU_INSTANCE_H_
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <mutex>
@@ -37,6 +38,7 @@ class QemuDeviceBaseIF
 {
 public:
     virtual bool can_run() { return true; }
+    virtual bool is_cpu() const { return false; }
     SCP_LOGGER();
 };
 
@@ -260,6 +262,29 @@ protected:
 
         default:
             assert(false);
+        }
+    }
+
+    bool instance_has_smp() const
+    {
+        for (const char* arg : m_inst.get_qemu_args()) {
+            if (std::strcmp(arg, "-smp") == 0 || std::strcmp(arg, "--smp") == 0 || std::strncmp(arg, "-smp=", 5) == 0 ||
+                std::strncmp(arg, "--smp=", 6) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void push_smp_args()
+    {
+        if (instance_has_smp()) {
+            return;
+        }
+        const size_t num_cpus = number_cpus();
+        if (num_cpus > 1) {
+            const std::string smp_arg = std::to_string(num_cpus);
+            m_inst.push_qemu_arg({ "-smp", smp_arg.c_str() });
         }
     }
 
@@ -496,6 +521,7 @@ public:
 
         push_accelerator_args();
         push_icount_mode_args();
+        push_smp_args();
 
         if (m_display_argument.empty()) {
             m_inst.push_qemu_arg({
@@ -639,6 +665,13 @@ public:
     QemuInstanceDmiManager& get_dmi_manager() { return m_dmi_mgr; }
 
     int number_devices() { return devices.size(); }
+
+    size_t number_cpus()
+    {
+        std::lock_guard<std::mutex> lock(m_lock);
+        return std::count_if(devices.begin(), devices.end(),
+                             [](const QemuDeviceBaseIF* d) { return d && d->is_cpu(); });
+    }
 
 private:
     void before_end_of_elaboration() override
