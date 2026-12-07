@@ -20,3 +20,4 @@ qbox_add_cpu_aarch64_test(reset-test-system                  100 reset-test-syst
 qbox_add_cpu_aarch64_test(reset-test-cpu                     100 reset-test-cpu.cc)
 qbox_add_cpu_aarch64_test(aarch64-smmu-router-stress-test-v2 100 smmu-router-stress-test-v2.cc)
 qbox_add_cpu_aarch64_test(aarch64-smmu500-secure-attrs        100 smmu500-secure-attrs.cc)
+qbox_add_cpu_aarch64_test(aarch64-l2ctlr-core-count-test     100 l2ctlr-core-count.cc)

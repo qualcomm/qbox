@@ -20,6 +20,65 @@ protected:
         }
     }
 
+    static uint64_t cluster_id_from_mp_affinity(uint64_t mp_affinity)
+    {
+        constexpr uint64_t MPIDR_MT_MASK = 1ULL << 24;
+        constexpr uint64_t AFF3_AFF2_MASK = 0xff00ff0000ULL;
+        constexpr uint64_t AFF3_AFF2_AFF1_MASK = 0xff00ffff00ULL;
+        return (mp_affinity & MPIDR_MT_MASK) ? (mp_affinity & AFF3_AFF2_MASK) : (mp_affinity & AFF3_AFF2_AFF1_MASK);
+    }
+
+    template <typename CpuT>
+    unsigned int resolve_cluster_core_count(const CpuT& self)
+    {
+        if (!self.p_core_count.is_default_value() || self.p_core_count.is_preset_value()) {
+            if (self.p_core_count == 0) {
+                SCP_FATAL(()) << "core_count must be >= 1";
+            }
+            return self.p_core_count;
+        }
+
+        auto effective_affinity = [](const CpuT& c, size_t idx) -> uint64_t {
+            if (!c.p_mp_affinity.is_default_value() || c.p_mp_affinity.is_preset_value()) {
+                return c.p_mp_affinity.get_value();
+            }
+            constexpr size_t ARM_DEFAULT_CLUSTER_SIZE = 8;
+            return ((idx / ARM_DEFAULT_CLUSTER_SIZE) << 8) | (idx % ARM_DEFAULT_CLUSTER_SIZE);
+        };
+
+        size_t cpu_idx = 0;
+        uint64_t self_cluster = 0;
+        bool found_self = false;
+        m_inst.for_each_device([&](QemuDeviceBaseIF* dev) {
+            if (dynamic_cast<const QemuCpu*>(dev) == nullptr) {
+                return;
+            }
+            if (dev == &self) {
+                self_cluster = cluster_id_from_mp_affinity(effective_affinity(self, cpu_idx));
+                found_self = true;
+            }
+            ++cpu_idx;
+        });
+        if (!found_self) {
+            return 1;
+        }
+
+        unsigned int count = 0;
+        cpu_idx = 0;
+        m_inst.for_each_device([&](QemuDeviceBaseIF* dev) {
+            if (dynamic_cast<const QemuCpu*>(dev) == nullptr) {
+                return;
+            }
+            if (const auto* peer = dynamic_cast<const CpuT*>(dev)) {
+                if (cluster_id_from_mp_affinity(effective_affinity(*peer, cpu_idx)) == self_cluster) {
+                    ++count;
+                }
+            }
+            ++cpu_idx;
+        });
+        return count > 0 ? count : 1;
+    }
+
 public:
     static constexpr qemu::Target ARCH = qemu::Target::AARCH64;
 
