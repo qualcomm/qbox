@@ -36,6 +36,7 @@ list(APPEND QBOX_CPU_TEST_NUM_CPU_COMBINATION
         "aarch64-smmu-router-stress-test-v2:.*:num-cpu=1:.*:accel=hvf"            # Doesn't start with only one CPU
         "aarch64-smmu500-secure-attrs:.*:num-cpu=[^1]"                            # Test uses one secure EL3 CPU
         "aarch64-smmu500-secure-attrs:.*:accel=(hvf|kvm)"                         # EL3 requires TCG
+        "aarch64-l2ctlr-core-count-test:.*:accel=(hvf|kvm)"                       # Cortex-A53 IMPDEF L2CTLR_EL1 requires TCG
         "aarch64-smmu500-secure-attrs:.*:threading=(MULTI|SINGLE)"                # Focused bridge test uses TLM-2.0
         "aarch64-dmi-test-reset:.*num-cpu=(4|32)"                                 # Intermittent SEGFAULT on Ubuntu (flaky, num-cpu>2)
 
