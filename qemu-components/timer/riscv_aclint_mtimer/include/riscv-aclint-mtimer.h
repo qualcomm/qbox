@@ -9,6 +9,7 @@
 #pragma once
 
 #include <vector>
+#include <cstdint>
 
 #include <cci_configuration>
 
@@ -21,6 +22,32 @@
 
 class riscv_aclint_mtimer : public QemuDevice
 {
+    using ResetHandler = void (*)(void*);
+    using ResetRegister = void (*)(ResetHandler, void*);
+    using ResetUnregister = void (*)(ResetHandler, void*);
+    ResetUnregister m_unregister_reset = nullptr;
+    unsigned int m_reset_num_harts = 0;
+    uint64_t m_reset_compare_base = 0;
+    uint64_t m_reset_compare_value = UINT64_MAX;
+
+    static void reset_compare_image(void* opaque)
+    {
+        static_cast<riscv_aclint_mtimer*>(opaque)->restore_compare_image();
+    }
+
+    void restore_compare_image()
+    {
+        auto region = qemu::SysBusDevice(m_dev).mmio_get_region(0);
+        qemu::MemoryRegion::MemTxAttrs attrs{};
+        for (unsigned int hart = 0; hart < m_reset_num_harts; ++hart) {
+            auto status = region.dispatch_write(m_reset_compare_base + uint64_t(hart) * 8,
+                                                m_reset_compare_value, 8, attrs);
+            if (status != qemu::MemoryRegionOps::MemTxOK) {
+                SCP_FATAL(()) << "Could not restore ACLINT compare reset image for hart " << hart;
+            }
+        }
+    }
+
 public:
     cci::cci_param<uint32_t> p_hartid_base;
     cci::cci_param<unsigned int> p_num_harts;
@@ -29,6 +56,8 @@ public:
     cci::cci_param<uint64_t> p_aperture_size;
     cci::cci_param<uint32_t> p_timebase_freq;
     cci::cci_param<bool> p_provide_rdtime;
+    cci::cci_param<bool> p_reset_timecmp_configured;
+    cci::cci_param<uint64_t> p_reset_timecmp;
 
     QemuTargetSocket<> socket;
     sc_core::sc_vector<QemuInitiatorSignalSocket> timer_irq;
@@ -48,6 +77,9 @@ public:
         , p_provide_rdtime("provide_rdtime", false,
                            "If true, provide the CPU with "
                            "a rdtime register")
+        , p_reset_timecmp_configured("reset_timecmp_configured", false,
+                                    "Restore the board-defined compare image on system reset")
+        , p_reset_timecmp("reset_timecmp", UINT64_MAX, "Board-defined MTIMECMP reset value")
         , socket("mem", inst)
         , timer_irq("timer_irq")
     {
@@ -60,6 +92,14 @@ public:
         if (timer_irq.size() != p_num_harts) {
             SCP_WARN(()) << "Timer IRQ size mismatch: timer_irq.size()=" << timer_irq.size()
                          << " != p_num_harts=" << (unsigned int)p_num_harts;
+        }
+    }
+
+    ~riscv_aclint_mtimer() override
+    {
+        if (m_unregister_reset) {
+            auto lock = qemu::IothreadLockGuard::acquire_if_unlocked(m_inst.get());
+            m_unregister_reset(reset_compare_image, this);
         }
     }
 
@@ -87,6 +127,20 @@ public:
         // Initialize timer interrupt outputs for all harts (GPIO outputs)
         for (unsigned int i = 0; i < p_num_harts; i++) {
             timer_irq[i].init(m_dev, i);
+        }
+
+        if (p_reset_timecmp_configured.get_value() && !m_unregister_reset) {
+            auto register_reset = reinterpret_cast<ResetRegister>(
+                m_inst.get().get_backend_symbol("qemu_register_reset"));
+            auto unregister_reset = reinterpret_cast<ResetUnregister>(
+                m_inst.get().get_backend_symbol("qemu_unregister_reset"));
+            // Reset callbacks run on QEMU's thread, without reading mutable CCI state.
+            m_reset_num_harts = p_num_harts.get_value();
+            m_reset_compare_base = p_timecmp_base.get_value();
+            m_reset_compare_value = p_reset_timecmp.get_value();
+            auto lock = qemu::IothreadLockGuard::acquire_if_unlocked(m_inst.get());
+            register_reset(reset_compare_image, this);
+            m_unregister_reset = unregister_reset;
         }
 
         // Timer IRQ GPIO outputs are now ready for connection

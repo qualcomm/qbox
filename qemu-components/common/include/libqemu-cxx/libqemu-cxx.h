@@ -127,6 +127,10 @@ public:
     /* TCG plugin API: returns the libqemu-exports table. */
     const LibQemuExports& plugin_api() const;
 
+    // Resolve optional backend helpers through this instance's existing loader.
+    // The loaded library owns the returned address for this instance's lifetime.
+    void* get_backend_symbol(const char* name) const;
+
     void push_qemu_arg(const char* arg);
     void push_qemu_arg(std::initializer_list<const char*> args);
     const std::vector<char*>& get_qemu_args() const { return m_qemu_argv; }

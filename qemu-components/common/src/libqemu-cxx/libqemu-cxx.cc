@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <cassert>
+#include <stdexcept>
 
 #include <libqemu/libqemu.h>
 
@@ -92,6 +93,18 @@ void LibQemu::init()
 }
 
 const LibQemuExports& LibQemu::plugin_api() const { return m_int->exports(); }
+
+void* LibQemu::get_backend_symbol(const char* name) const
+{
+    if (!m_lib) {
+        throw std::logic_error("Backend symbol lookup requires an initialized QEMU instance");
+    }
+    void* symbol = m_lib->get_symbol(name);
+    if (!symbol) {
+        throw std::runtime_error(std::string("QEMU backend does not export required helper: ") + name);
+    }
+    return symbol;
+}
 
 void LibQemu::start_gdb_server(std::string port)
 {
