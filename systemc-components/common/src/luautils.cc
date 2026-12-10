@@ -249,22 +249,18 @@ int gs::LuaFile_Tool::setParamsFromLuaTable(cci::cci_broker_handle a_broker, lua
                     SCP_INFO(()) << "(" << lua_typename(L, lua_type(L, -1)) << ") " << key
                                  << "   (ignored because it's Lua specific)";
             } else {
-                double num = lua_tonumber(L, -1);
-                if ((floor(num) == num && num >= 0.0 && num < ldexp(1.0, 64))) {
-                    std::string keys = key;
-                    a_broker.set_preset_cci_value(rel(keys), cci::cci_value((uint64_t)num));
-                } else if (floor(num) == num && num >= -ldexp(1.0, 63) && num < ldexp(1.0, 63)) {
-                    std::string keys = key;
-                    a_broker.set_preset_cci_value(rel(keys), cci::cci_value((int64_t)num));
+                cci::cci_value val;
+                if (lua_isinteger(L, -1)) {
+                    val = cci::cci_value(static_cast<int64_t>(lua_tointeger(L, -1)));
                 } else {
-                    std::string keys = key;
-                    a_broker.set_preset_cci_value(rel(keys), cci::cci_value(num));
+                    val = cci::cci_value(static_cast<double>(lua_tonumber(L, -1)));
                 }
+                std::string keys = key;
+                a_broker.set_preset_cci_value(rel(keys), val);
 
                 if (GC_LUA_VERBOSE) {
-                    std::string keys = key;
                     SCP_INFO(()) << "(SET " << lua_typename(L, lua_type(L, -1)) << ") " << rel(keys).c_str() << " = "
-                                 << cci::cci_value(num).to_json().c_str();
+                                 << val.to_json().c_str();
                 }
                 if (should_inc_integer_index_count) ++integer_index_count;
             }
