@@ -335,6 +335,7 @@ public:
                 line = "";
             } else {
                 line = line + (char)data[i];
+                expect_process();
             }
         }
         if (!p_highlight.get_value().empty()) std::cout << "\x1B[0m"; // ANSI color reset.
