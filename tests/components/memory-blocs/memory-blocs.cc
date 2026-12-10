@@ -19,7 +19,10 @@
 #include "gs_memory.h"
 #include "loader.h"
 #include <cciutils.h>
+#include <ports/initiator-signal-socket.h>
 #include <tests/initiator-tester.h>
+
+static constexpr uint64_t MEMORY_SIZE = 0xD00000000;
 
 class MemoryBlocs : public sc_core::sc_module
 {
@@ -261,16 +264,46 @@ public:
         ASSERT_TRUE(boundry > 0);
     }
 
+    // A reset puts every block of the memory back to init_mem_val. The memory is split in four at each level, so write
+    // to all four parts of the memory and to all four parts of each of them, to see that none is left out.
+    void test_reset()
+    {
+        constexpr uint64_t quarter = MEMORY_SIZE / 4;
+        constexpr uint32_t pattern = 0xA5A5A5A5;
+
+        std::vector<uint64_t> addrs;
+        for (uint64_t top = 0; top < 4; top++) {
+            for (uint64_t sub = 0; sub < 4; sub++) addrs.push_back(top * quarter + sub * (quarter / 4) + 0x100);
+        }
+
+        for (uint64_t addr : addrs) {
+            uint32_t data = 0;
+            ASSERT_TRUE(m_initiator.do_write<uint32_t>(addr, pattern) == tlm::TLM_OK_RESPONSE);
+            ASSERT_TRUE(m_initiator.do_read(addr, data) == tlm::TLM_OK_RESPONSE);
+            ASSERT_EQ(data, pattern);
+        }
+
+        m_reset->write(true);
+
+        for (uint64_t addr : addrs) {
+            uint32_t data = pattern;
+            ASSERT_TRUE(m_initiator.do_read(addr, data) == tlm::TLM_OK_RESPONSE);
+            ASSERT_EQ(data, 0U) << "address 0x" << std::hex << addr << " is not reset";
+        }
+    }
+
 protected:
     gs::ConfigurableBroker m_broker;
     InitiatorTester m_initiator;
+    InitiatorSignalSocket<bool> m_reset;
     gs::gs_memory<> m_memory;
 
 public:
     MemoryBlocs(const sc_core::sc_module_name& n)
-        : sc_core::sc_module(n), m_broker(), m_initiator("initiator"), m_memory("memory")
+        : sc_core::sc_module(n), m_broker(), m_initiator("initiator"), m_reset("reset"), m_memory("memory")
     {
         m_initiator.socket.bind(m_memory.socket);
+        m_reset.bind(m_memory.reset);
     }
 
     virtual ~MemoryBlocs() {}
@@ -278,14 +311,13 @@ public:
 
 int sc_main(int argc, char* argv[])
 {
-    static constexpr size_t MEMORY_SIZE = 0xD00000000;
-
     auto m_broker = new gs::ConfigurableBroker({
         { "test.memory.min_block_size", cci::cci_value(0x1000) },
         { "test.memory.max_block_size", cci::cci_value(0x10000) },
         { "test.memory.target_socket.size", cci::cci_value(MEMORY_SIZE) },
         { "test.memory.target_socket.address", cci::cci_value(0) },
         { "test.memory.target_socket.relative_addresses", cci::cci_value(true) },
+        { "test.memory.init_mem", cci::cci_value(true) },
     });
 
     scp::LoggingGuard logging_guard(scp::LogConfig()
@@ -307,5 +339,8 @@ int sc_main(int argc, char* argv[])
     test.test_rdmiw<uint64_t>();
     test.test_rw<uint8_t>();
     test.test_rw<uint64_t>();
-    return 0;
+    test.test_reset();
+
+    // the checks above are not run by RUN_ALL_TESTS(), so a failed one has to be turned into the exit code here
+    return ::testing::UnitTest::GetInstance()->Failed() ? 1 : 0;
 }
