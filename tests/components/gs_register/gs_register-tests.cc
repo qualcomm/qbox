@@ -1020,6 +1020,135 @@ TEST_BENCH(RegisterTestBench, test_registers_bank_extras)
     ASSERT_EQ(shadow_hits, sh_before_oor);
 }
 
+TEST_BENCH(RegisterTestBench, test_registers_reset_value)
+{
+    // The reset_value presets are set in sc_main(). Everything is read back through the registers' own initiator
+    // sockets, i.e. straight from the backing memory, so no register callback is involved.
+    auto bank2d_raw = [&](uint64_t row, uint64_t col) {
+        uint32_t v = 0;
+        BANK2D.get_bytes(&v, row * BANK2D_ROW_STRIDE + col * BANK2D_COL_STRIDE);
+        return v;
+    };
+    auto bank_gap_raw = [&](uint64_t byte_offset) {
+        uint32_t v = 0;
+        BANK_GAP.get_bytes(&v, byte_offset);
+        return v;
+    };
+    auto fifo0_at = [&](uint64_t idx) {
+        uint32_t v = 0;
+        FIFO0.get(&v, idx, 1UL);
+        return v;
+    };
+
+    SCP_DEBUG(()) << "**************** reset_value is applied at the start of simulation ****************";
+    SCP_DEBUG(()) << "single element register";
+    ASSERT_EQ(static_cast<uint32_t>(CMD0), 0x12345678UL);
+    SCP_DEBUG(()) << "64 bit register";
+    ASSERT_EQ(static_cast<uint64_t>(STATUS64), 0x1122334455667788ULL);
+    SCP_DEBUG(()) << "single element bank takes a number as well";
+    ASSERT_EQ(static_cast<uint64_t>(BANK64[0]), 0x8877665544332211ULL);
+
+    SCP_DEBUG(()) << "array register: one parameter per element";
+    ASSERT_EQ(fifo0_at(0), 1UL);
+    ASSERT_EQ(fifo0_at(1), 2UL);
+    ASSERT_EQ(fifo0_at(2), 0xDEADBEEFUL);
+    ASSERT_EQ(fifo0_at(3), 16UL);
+    ASSERT_EQ(fifo0_at(4), 8UL);
+    ASSERT_EQ(fifo0_at(5), 0xABUL);
+    SCP_DEBUG(()) << "fewer values than elements: the rest is left alone";
+    for (uint64_t i = 6; i < FIFO0_LEN; i++) ASSERT_EQ(fifo0_at(i), 0UL);
+
+    SCP_DEBUG(()) << "contiguous 1D bank";
+    for (uint64_t i = 0; i < BANK1D_LEN; i++) ASSERT_EQ(static_cast<uint32_t>(BANK1D[i]), 0x100UL + i);
+
+    SCP_DEBUG(()) << "gapped 1D bank with only some of the elements given: the others and the gaps are left alone";
+    ASSERT_EQ(bank_gap_raw(0 * BANK_GAP_STRIDE), 7UL);
+    ASSERT_EQ(bank_gap_raw(1 * BANK_GAP_STRIDE), 0UL);
+    ASSERT_EQ(bank_gap_raw(2 * BANK_GAP_STRIDE), 9UL);
+    ASSERT_EQ(bank_gap_raw(3 * BANK_GAP_STRIDE), 0UL);
+    ASSERT_EQ(bank_gap_raw(0 * BANK_GAP_STRIDE + 4), 0UL);
+    ASSERT_EQ(bank_gap_raw(1 * BANK_GAP_STRIDE + 4), 0UL);
+
+    SCP_DEBUG(()) << "2D bank: values are in flat row-major order";
+    for (uint64_t r = 0; r < BANK2D_ROWS; r++) {
+        for (uint64_t c = 0; c < BANK2D_COLS; c++) {
+            ASSERT_EQ(bank2d_raw(r, c), (r + 1) * 10 + c);
+            ASSERT_EQ(static_cast<uint32_t>(BANK2D(r, c)), (r + 1) * 10 + c);
+        }
+    }
+
+    SCP_DEBUG(()) << "**************** registers without a reset_value are left alone ****************";
+    ASSERT_FALSE(ALIAS_A.has_reset_value());
+    ASSERT_TRUE(CMD0.has_reset_value());
+    ASSERT_TRUE(BANK2D.has_reset_value());
+    ASSERT_FALSE(ALIAS_A.apply_reset_value());
+    ASSERT_EQ(static_cast<uint32_t>(ALIAS_A), 0UL);
+
+    SCP_DEBUG(()) << "**************** apply_reset_value() restores the value after a reset ****************";
+    CMD0 = 0xFFFFFFFFUL;
+    STATUS64 = 0xFFFFFFFFFFFFFFFFULL;
+    BANK64[0] = 0xFFFFFFFFFFFFFFFFULL;
+    std::vector<uint32_t> junk(FIFO0_LEN, 0xAAAAAAAAUL);
+    FIFO0.set(junk.data(), 0, FIFO0_LEN);
+    for (uint64_t i = 0; i < BANK1D_LEN; i++) BANK1D[i] = 0xAAAAAAAAUL;
+    for (uint64_t i = 0; i < BANK_GAP_LEN; i++) BANK_GAP[i] = 0xAAAAAAAAUL;
+    for (uint64_t r = 0; r < BANK2D_ROWS; r++) {
+        for (uint64_t c = 0; c < BANK2D_COLS; c++) BANK2D(r, c) = 0xAAAAAAAAUL;
+    }
+
+    ASSERT_TRUE(CMD0.apply_reset_value());
+    ASSERT_TRUE(STATUS64.apply_reset_value());
+    ASSERT_TRUE(BANK64.apply_reset_value());
+    ASSERT_TRUE(FIFO0.apply_reset_value());
+    ASSERT_TRUE(BANK1D.apply_reset_value());
+    ASSERT_TRUE(BANK_GAP.apply_reset_value());
+    ASSERT_TRUE(BANK2D.apply_reset_value());
+
+    // the elements without a value (1 and 3) are not touched, also not the ones in between those that have one
+    ASSERT_EQ(bank_gap_raw(0 * BANK_GAP_STRIDE), 7UL);
+    ASSERT_EQ(bank_gap_raw(1 * BANK_GAP_STRIDE), 0xAAAAAAAAUL);
+    ASSERT_EQ(bank_gap_raw(2 * BANK_GAP_STRIDE), 9UL);
+    ASSERT_EQ(bank_gap_raw(3 * BANK_GAP_STRIDE), 0xAAAAAAAAUL);
+
+    ASSERT_EQ(static_cast<uint32_t>(CMD0), 0x12345678UL);
+    ASSERT_EQ(static_cast<uint64_t>(STATUS64), 0x1122334455667788ULL);
+    ASSERT_EQ(static_cast<uint64_t>(BANK64[0]), 0x8877665544332211ULL);
+    ASSERT_EQ(fifo0_at(0), 1UL);
+    ASSERT_EQ(fifo0_at(5), 0xABUL);
+    // only the elements named by reset_value are restored
+    ASSERT_EQ(fifo0_at(6), 0xAAAAAAAAUL);
+    for (uint64_t i = 0; i < BANK1D_LEN; i++) ASSERT_EQ(static_cast<uint32_t>(BANK1D[i]), 0x100UL + i);
+    for (uint64_t r = 0; r < BANK2D_ROWS; r++) {
+        for (uint64_t c = 0; c < BANK2D_COLS; c++) ASSERT_EQ(bank2d_raw(r, c), (r + 1) * 10 + c);
+    }
+
+    SCP_DEBUG(()) << "**************** reset_value ignores the R/W mask ****************";
+    STATUS64 = 0x1UL;
+    STATUS64.set_mask(0x0ULL); // read only
+    STATUS64 = 0x2UL;          // masked out, like any write to a read only register
+    ASSERT_EQ(static_cast<uint64_t>(STATUS64), 0x1UL);
+    ASSERT_TRUE(STATUS64.apply_reset_value());
+    ASSERT_EQ(static_cast<uint64_t>(STATUS64), 0x1122334455667788ULL);
+
+    SCP_DEBUG(()) << "**************** a reset_value of 0 is a value too ****************";
+    // ALIAS_B is given 0 in sc_main(), it shares the address with ALIAS_A (which has no value)
+    ASSERT_TRUE(ALIAS_B.has_reset_value());
+    ALIAS_B = 0x1234UL;
+    ASSERT_TRUE(ALIAS_B.apply_reset_value());
+    ASSERT_EQ(static_cast<uint32_t>(ALIAS_B), 0UL);
+    ALIAS_A = 0x5678UL;
+    ASSERT_FALSE(ALIAS_A.apply_reset_value());
+    ASSERT_EQ(static_cast<uint32_t>(ALIAS_A), 0x5678UL);
+
+    SCP_DEBUG(()) << "**************** the presets are marked as consumed ****************";
+    // They have been read, so the broker does not report them as unused
+    auto unconsumed = cci::cci_get_broker().get_unconsumed_preset_values(
+        [&](const std::pair<std::string, cci::cci_value>& iv) {
+            return iv.first.find(".reset_value") != std::string::npos;
+        });
+    ASSERT_TRUE(unconsumed.begin() == unconsumed.end());
+}
+
 int sc_main(int argc, char* argv[])
 {
     scp::LoggingGuard logging_guard(scp::LogConfig()
@@ -1049,6 +1178,45 @@ int sc_main(int argc, char* argv[])
         { "test_registers_bank_extras.reg_memory.verbose", cci::cci_value(true) },
         { "test_registers_bank_extras.reg_memory.init_mem", cci::cci_value(true) },
         { "test_registers_bank_extras.LOWPRI.target_socket.priority", cci::cci_value(1UL) },
+
+        { "test_registers_reset_value.reg_memory.target_socket.address", cci::cci_value(REG_MEM_ADDR) },
+        { "test_registers_reset_value.reg_memory.target_socket.size", cci::cci_value(REG_MEM_SZ) },
+        { "test_registers_reset_value.reg_memory.target_socket.relative_addresses", cci::cci_value(false) },
+        { "test_registers_reset_value.reg_memory.verbose", cci::cci_value(true) },
+        { "test_registers_reset_value.reg_memory.init_mem", cci::cci_value(true) },
+        { "test_registers_reset_value.LOWPRI.target_socket.priority", cci::cci_value(1UL) },
+        // single element registers (and single element banks) take a bare number
+        { "test_registers_reset_value.CMD0.reset_value", cci::cci_value(0x12345678UL) },
+        { "test_registers_reset_value.ALIAS_B.reset_value", cci::cci_value(0UL) },
+        { "test_registers_reset_value.STATUS64.reset_value", cci::cci_value(0x1122334455667788ULL) },
+        { "test_registers_reset_value.BANK64.reset_value", cci::cci_value(0x8877665544332211ULL) },
+        // everything else takes a number for each element, `reset_value.<index>`, with the index in flat row-major
+        // order. Elements without a value are left alone.
+        { "test_registers_reset_value.FIFO0.reset_value.0", cci::cci_value(1UL) },
+        { "test_registers_reset_value.FIFO0.reset_value.1", cci::cci_value(2UL) },
+        { "test_registers_reset_value.FIFO0.reset_value.2", cci::cci_value(0xDEADBEEFUL) },
+        { "test_registers_reset_value.FIFO0.reset_value.3", cci::cci_value(16UL) },
+        { "test_registers_reset_value.FIFO0.reset_value.4", cci::cci_value(8UL) },
+        { "test_registers_reset_value.FIFO0.reset_value.5", cci::cci_value(0xABUL) },
+        { "test_registers_reset_value.BANK1D.reset_value.0", cci::cci_value(0x100UL) },
+        { "test_registers_reset_value.BANK1D.reset_value.1", cci::cci_value(0x101UL) },
+        { "test_registers_reset_value.BANK1D.reset_value.2", cci::cci_value(0x102UL) },
+        { "test_registers_reset_value.BANK1D.reset_value.3", cci::cci_value(0x103UL) },
+        // not every element: 1 and 3 are left alone
+        { "test_registers_reset_value.BANK_GAP.reset_value.0", cci::cci_value(7UL) },
+        { "test_registers_reset_value.BANK_GAP.reset_value.2", cci::cci_value(9UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.0", cci::cci_value(10UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.1", cci::cci_value(11UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.2", cci::cci_value(12UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.3", cci::cci_value(13UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.4", cci::cci_value(20UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.5", cci::cci_value(21UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.6", cci::cci_value(22UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.7", cci::cci_value(23UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.8", cci::cci_value(30UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.9", cci::cci_value(31UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.10", cci::cci_value(32UL) },
+        { "test_registers_reset_value.BANK2D.reset_value.11", cci::cci_value(33UL) },
     });
 
     ::testing::InitGoogleTest(&argc, argv);

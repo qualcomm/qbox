@@ -12,6 +12,7 @@ if(ENABLE_PYTHON_BINDER AND (NOT GS_ONLY))
     add_subdirectory(python-binder)
 endif()
 add_subdirectory(gs_register)
+add_subdirectory(reg_model_maker)
 add_subdirectory(generic_lua_model)
 add_subdirectory(container_builder)
 
