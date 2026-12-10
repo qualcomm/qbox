@@ -75,7 +75,7 @@ gic_0 = {
     dist_iface    = {address = 0xc8000000, size = 0x10000, bind = "&router.initiator_socket"},
     redist_iface_0 = {address = 0xc8010000, size = 0x20000, bind = "&router.initiator_socket"},
     num_cpus = ARM_NUM_CPUS,
-    redist_region = {ARM_NUM_CPUS / NUM_REDISTS},
+    redist_region = {ARM_NUM_CPUS // NUM_REDISTS},
     num_spi = 64,
 }
 
