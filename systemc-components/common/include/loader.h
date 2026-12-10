@@ -224,7 +224,9 @@ protected:
                                 "relative to the memory - probably not what you want?";
             }
             std::string file = gs::cci_get<std::string>(m_broker, name + ".elf_file");
-            elf_load(file);
+            uint64_t elf_address_offset = 0;
+            gs::cci_get<uint64_t>(m_broker, name + ".elf_address_offset", elf_address_offset);
+            elf_load(file, elf_address_offset);
             read = true;
         } else {
             uint64_t addr = 0;
@@ -502,9 +504,11 @@ public:
 
     void ptr_load(uint8_t* data, uint64_t addr, uint64_t len) { send(addr, data, len); }
 
-    void elf_load(const std::string& path)
+    void elf_load(const std::string& path, uint64_t address_offset = 0)
     {
-        gs::elf_loader(path, [&](uint64_t addr, uint8_t* data, uint64_t len) -> void { send(addr, data, len); });
+        gs::elf_loader(path, [this, address_offset](uint64_t addr, uint8_t* data, uint64_t len) -> void {
+            send(addr + address_offset, data, len);
+        });
     }
 };
 } // namespace gs
