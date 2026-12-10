@@ -340,6 +340,57 @@ or write access. This is useful for implementing device
 register maps where side effects must occur on access, rather
 than simple memory-mapped storage.
 
+### Register Value from a CCI Preset (gs_register)
+
+Every `gs::gs_register` (scalar or `gs::gs_bank_of` array) can be given a
+value through CCI, without recompiling the model. The register reads these
+presets from the broker when it is constructed; it does not create CCI
+parameters for them. The presets are named like children of the register,
+next to `number` (not under `target_socket`, which holds the parameters the
+router reads).
+
+| Register kind | Preset | Type |
+|---------------|--------|------|
+| Scalar (and single-element banks) | `<module>.<REG>.reset_value` | number that fits the register's type |
+| Bank / array with several elements | `<module>.<REG>.reset_value.<index>`, one per element | number that fits the element type |
+
+For an array register the index counts the elements in flat row-major order
+from 0 (for a 2-D bank, all columns of row 0, then row 1, ...). In a Lua
+configuration file this is a table, whose first entry is element 0:
+
+```lua
+my_device = {
+    STATUS = { reset_value = 0x12345678 },
+    FIFO   = { reset_value = { 0x1, 0x2, 0xDEADBEEF, 16 } }, -- elements 0..3
+    BANK   = { reset_value = { 7, nil, 9 } },                -- elements 0 and 2 only
+}
+```
+
+Notes:
+
+- When no value is given, the register (or element) is left alone.
+- The presets are read once, when the register is constructed, and are then
+  marked as consumed, so they are not reported as unused configuration.
+  Changing them later has no effect, and there is no CCI parameter to write
+  to at runtime.
+- The value is written at the start of simulation (so it wins over
+  defaults and loader images written during elaboration) and again on
+  every reset of a register model built with `reg_model_maker`. Only
+  registers that were given a value when the model is constructed (e.g. from
+  the configuration) take part in that reset; the other registers are reset
+  as before, by reloading the memory.
+- An index past the last element of the register, or an index that is not a
+  plain non-negative number (for example `reset_value[0]` in Lua, which
+  becomes `reset_value.-1`; Lua tables start at 1), is a fatal error reported
+  when the register is constructed. So is a value that is not a
+  non-negative integer or does not fit in the element type. Gaps between
+  elements (`stride`) are not touched.
+- The value is written straight to the backing memory: it is not
+  subject to the R/W mask and does not trigger register callbacks.
+- A hand-written model that resets the backing `gs_memory` itself must
+  call `apply_reset_value()` on the register after the reset to restore
+  the value (it returns `false` if no `reset_value` was set).
+
 ## Real-Time Limiter (realtimelimiter)
 
 The real-time limiter synchronizes simulation time with

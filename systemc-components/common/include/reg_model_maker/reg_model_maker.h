@@ -29,6 +29,7 @@
 #include <map>
 #include <list>
 #include <algorithm>
+#include <functional>
 
 namespace gs {
 
@@ -330,6 +331,10 @@ public:
         return selected;
     }
 
+    virtual ~base_components() {}
+
+    void add_reset_hook(std::function<void()> hook) { m_reset_hooks.push_back(std::move(hook)); }
+
     void reset(bool value)
     {
         if (m_register_storage) m_register_storage->reset->write(value);
@@ -337,6 +342,12 @@ public:
             m_reset->write(value);
             if (value) {
                 m_reg_memory->load.zip_file_load(zip_archive_ptr, zip_archive_name, 0, bin_file_name);
+            }
+        }
+
+        if (value) {
+            for (auto& hook : m_reset_hooks) {
+                hook();
             }
         }
     }
@@ -347,6 +358,7 @@ public:
 
 private:
     InitiatorSignalSocket<bool> m_reset;
+    std::vector<std::function<void()>> m_reset_hooks;
     std::map<uint64_t, std::pair<uint64_t, std::string>> m_mod_addr_name_map;
     bool m_is_platform_mod;
     bool m_is_platform_top;
@@ -502,6 +514,11 @@ public:
         }
         if (priority != 0) cci_set<uint32_t>(reg_target_socket_name + ".priority", priority);
         m_sh_comp->bind_reg_callback(reg, reg_target_socket_name);
+
+        if (reg.has_reset_value()) {
+            m_sh_comp->add_reset_hook([&reg]() { reg.apply_reset_value(); });
+        }
+
         m_bound_regs_num++;
     }
 
