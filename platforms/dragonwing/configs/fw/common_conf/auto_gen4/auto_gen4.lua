@@ -148,7 +148,7 @@ platform = {
                 dist_iface    = {address=APSS_GIC600_GICD_APSS, size= OFFSET_APSS_ALIAS0_GICR_CTLR, bind = "&router.initiator_socket"};
                 redist_iface_0= {address=APSS_GIC600_GICD_APSS+OFFSET_APSS_ALIAS0_GICR_CTLR, size=0x100000, bind = "&router.initiator_socket"};
                 num_cpus = ARM_NUM_CPUS,
-                redist_region = {ARM_NUM_CPUS / NUM_REDISTS};
+                redist_region = {ARM_NUM_CPUS // NUM_REDISTS};
                 num_spi=960
             };
     virtionet0_0= {
