@@ -1149,6 +1149,53 @@ TEST_BENCH(RegisterTestBench, test_registers_reset_value)
     ASSERT_TRUE(unconsumed.begin() == unconsumed.end());
 }
 
+TEST_BENCH(RegisterTestBench, test_registers_unsigned_presets)
+{
+    // A number with the most significant bit set is a negative Lua integer (0xffffffffffffffff is -1, the hexadecimal
+    // literals wrap around), but luautils stores it as the uint64 with the same bits. sc_main() sets the presets like
+    // that.
+    SCP_DEBUG(()) << "**************** the mask of a register ****************";
+    // a mask with only the top bit, and one with the top byte
+    ASSERT_EQ(STATUS64.get_mask(), 0x8000000000000000ULL);
+    ASSERT_EQ(BANK64.get_mask(), 0xFF00000000000000ULL);
+    // the registers without a mask preset are not affected
+    ASSERT_EQ(CMD0.get_mask(), 0xFFFFFFFFUL);
+
+    SCP_DEBUG(()) << "**************** the reset_value of a register ****************";
+    auto fifo_raw = [&](uint64_t idx) {
+        uint32_t value = 0;
+        FIFO0.get(&value, idx, 1UL);
+        return value;
+    };
+    ASSERT_EQ(static_cast<uint64_t>(STATUS64), 0xFFFFFFFFFFFFFFFFULL);
+    uint64_t bank64_raw = 0; // BANK64[] is not allowed on a register with a mask
+    BANK64.get_bytes(&bank64_raw, 0);
+    ASSERT_EQ(bank64_raw, 0xDEADBEEFCAFEF00DULL);
+    ASSERT_EQ(fifo_raw(0), 0xFFFFFFFFUL); // a 32 bit register: 0xffffffff is positive, it never was a problem
+    ASSERT_EQ(fifo_raw(1), 0x80000000UL);
+
+    SCP_DEBUG(()) << "**************** the mask is applied to accesses from the bus ****************";
+    // The mask is only applied when the register has a callback
+    BANK64.post_write([](tlm::tlm_generic_payload&, sc_core::sc_time&) {});
+    uint64_t read_value = 0;
+    m_initiator.do_write<uint64_t>(BANK64_ADDR, 0xFFFFFFFFFFFFFFFFULL);
+    m_initiator.do_read<uint64_t>(BANK64_ADDR, read_value);
+    // the top byte could be written, the others are what the reset_value put there
+    ASSERT_EQ(read_value, 0xFFADBEEFCAFEF00DULL);
+    m_initiator.do_write<uint64_t>(BANK64_ADDR, 0x0000000000000000ULL);
+    m_initiator.do_read<uint64_t>(BANK64_ADDR, read_value);
+    ASSERT_EQ(read_value, 0x00ADBEEFCAFEF00DULL);
+
+    SCP_DEBUG(()) << "**************** the presets are marked as consumed ****************";
+    auto unconsumed = cci::cci_get_broker().get_unconsumed_preset_values(
+        [&](const std::pair<std::string, cci::cci_value>& iv) {
+            return iv.first.find(std::string(name()) + ".STATUS64.") == 0 ||
+                   iv.first.find(std::string(name()) + ".BANK64.") == 0 ||
+                   iv.first.find(".FIFO0.") != std::string::npos;
+        });
+    ASSERT_TRUE(unconsumed.begin() == unconsumed.end());
+}
+
 int sc_main(int argc, char* argv[])
 {
     scp::LoggingGuard logging_guard(scp::LogConfig()
@@ -1217,6 +1264,22 @@ int sc_main(int argc, char* argv[])
         { "test_registers_reset_value.BANK2D.reset_value.9", cci::cci_value(31UL) },
         { "test_registers_reset_value.BANK2D.reset_value.10", cci::cci_value(32UL) },
         { "test_registers_reset_value.BANK2D.reset_value.11", cci::cci_value(33UL) },
+        { "test_registers_unsigned_presets.reg_memory.target_socket.address", cci::cci_value(REG_MEM_ADDR) },
+        { "test_registers_unsigned_presets.reg_memory.target_socket.size", cci::cci_value(REG_MEM_SZ) },
+        { "test_registers_unsigned_presets.reg_memory.target_socket.relative_addresses", cci::cci_value(false) },
+        { "test_registers_unsigned_presets.reg_memory.verbose", cci::cci_value(true) },
+        { "test_registers_unsigned_presets.reg_memory.init_mem", cci::cci_value(true) },
+        { "test_registers_unsigned_presets.LOWPRI.target_socket.priority", cci::cci_value(1UL) },
+        // What a Lua file gives for a number with the most significant bit set: the hexadecimal literals wrap around
+        // to a negative Lua integer, but luautils stores every Lua integer as the uint64 with the same bits.
+        { "test_registers_unsigned_presets.STATUS64.target_socket.mask",
+          cci::cci_value(uint64_t(0x8000000000000000ULL)) },
+        { "test_registers_unsigned_presets.STATUS64.reset_value", cci::cci_value(uint64_t(0xFFFFFFFFFFFFFFFFULL)) },
+        { "test_registers_unsigned_presets.BANK64.target_socket.mask",
+          cci::cci_value(uint64_t(0xFF00000000000000ULL)) },
+        { "test_registers_unsigned_presets.BANK64.reset_value", cci::cci_value(uint64_t(0xDEADBEEFCAFEF00DULL)) },
+        { "test_registers_unsigned_presets.FIFO0.reset_value.0", cci::cci_value(0xFFFFFFFFUL) },
+        { "test_registers_unsigned_presets.FIFO0.reset_value.1", cci::cci_value(0x80000000UL) },
     });
 
     ::testing::InitGoogleTest(&argc, argv);
