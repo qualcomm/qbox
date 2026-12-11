@@ -640,6 +640,15 @@ public:
 
     int number_devices() { return devices.size(); }
 
+    template <typename Fn>
+    void for_each_device(Fn&& fn)
+    {
+        std::lock_guard<std::mutex> lock(m_lock);
+        for (QemuDeviceBaseIF* dev : devices) {
+            fn(dev);
+        }
+    }
+
 private:
     void before_end_of_elaboration() override
     {
