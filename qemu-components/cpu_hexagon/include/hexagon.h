@@ -21,6 +21,7 @@
 #include <hexagon_globalreg.h>
 #include <hexagon-l2vic.h>
 #include <hexagon_tlb.h>
+#include <hexagon_hmx_context.h>
 #include <hexagon_hvx_context.h>
 #include <hexagon_hvx_contexts.h>
 #include <vector>
@@ -32,6 +33,7 @@ class qemu_cpu_hexagon : public QemuCpu
     hexagon_l2vic* m_l2vic;
     hexagon_tlb* m_hex_tlb;
     std::vector<hexagon_hvx_context*> m_hvx_contexts;
+    hexagon_hmx_context* m_hmx_context = nullptr;
 
 public:
     static constexpr qemu::Target ARCH = qemu::Target::HEXAGON;
@@ -62,6 +64,7 @@ public:
             for (size_t i = 0; i < contexts->size(); ++i) {
                 add_hvx_context(&(*contexts)[i]);
             }
+            set_hmx_context(contexts->hmx());
         }
     }
     qemu_cpu_hexagon(const sc_core::sc_module_name& name, QemuInstance& inst, hexagon_globalreg* hex_greg = nullptr,
@@ -106,6 +109,12 @@ public:
      */
     void add_hvx_context(hexagon_hvx_context* ctx) { m_hvx_contexts.push_back(ctx); }
 
+    /*
+     * Link the HMX context of the core to this CPU.  The context is shared by
+     * all the CPUs of the core.  A CPU without one has no HMX.
+     */
+    void set_hmx_context(hexagon_hmx_context* ctx) { m_hmx_context = ctx; }
+
     void before_end_of_elaboration() override
     {
         const std::string dsp_arch = p_dsp_arch.get_value();
@@ -149,6 +158,11 @@ public:
         for (size_t i = 0; i < m_hvx_contexts.size(); ++i) {
             m_hvx_contexts[i]->before_end_of_elaboration();
             get_qemu_dev().set_prop_link("hvx-context[" + std::to_string(i) + "]", m_hvx_contexts[i]->get_qemu_dev());
+        }
+
+        if (m_hmx_context) {
+            m_hmx_context->before_end_of_elaboration();
+            get_qemu_dev().set_prop_link("hmx-context", m_hmx_context->get_qemu_dev());
         }
     }
 
