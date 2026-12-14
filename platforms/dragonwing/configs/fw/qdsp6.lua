@@ -486,6 +486,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
     local dma_jtlb_size = cfgtable[61] or 0;
     local dma_version = cfgtable[27];
     local hvx_contexts = cfgtable[14];
+    local hmx_present = (cfgtable[31] ~= 0) and true or false;
     local vtcm_base = cfgtable[15] << 16;
     local vtcm_size_kb = cfgtable[16];
     local machine_has_coproc = cfgtable[13] ~= 0;
@@ -533,6 +534,7 @@ function get_dsp(arch, base, ahbs_base, cfgtable, start_addr,
           moduletype = "hexagon_hvx_contexts";
           args = {"&qemu_hex_inst"};
           num_contexts = hvx_contexts;
+          hmx_present = hmx_present;
         },
 
         reset = {
