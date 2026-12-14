@@ -70,7 +70,7 @@ end
     local v={}
     v["m"..n] = MasterSimple
     {
-        run_count=-1,
+        run_count=i64(-1),
         send_to=n,
         ms_sleep=m_timing
     }
