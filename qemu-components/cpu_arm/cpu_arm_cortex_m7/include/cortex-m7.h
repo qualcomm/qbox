@@ -28,6 +28,7 @@ public:
     cci::cci_param<uint64_t> p_clock_hz;
     cci::cci_param<uint64_t> p_num_irq;
 
+    TargetSignalSocket<uint64_t> resetvec_in;
     /* The armv7m container exposes these unnamed GPIO inputs to its NVIC. */
     sc_core::sc_vector<QemuTargetSignalSocket> irq_in;
 
@@ -44,8 +45,13 @@ public:
         , p_pmsav7_dregion("pmsav7_dregion", 8ull, "Number of PMSAv7 MPU data regions")
         , p_clock_hz("clock_hz", 25000000ull, "CPU clock frequency")
         , p_num_irq("num_irq", 64ull, "Number of external NVIC IRQ inputs")
+        , resetvec_in("resetvec_in")
         , irq_in("irq_in", p_num_irq, [](const char* n, size_t) { return new QemuTargetSignalSocket(n); })
     {
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_init_nsvtor.set_value(value);
+            m_dev.set_prop_uint("init-nsvtor", value);
+        });
     }
 
     void before_end_of_elaboration() override
@@ -56,7 +62,7 @@ public:
 
         armv7m_dev.set_prop_string("cpu-type", m_cpu_type.c_str());
         armv7m_dev.set_prop_bool("start-powered-off", p_start_powered_off);
-        armv7m_dev.set_prop_int("init-nsvtor", p_init_nsvtor);
+        armv7m_dev.set_prop_uint("init-nsvtor", p_init_nsvtor);
         armv7m_dev.set_prop_int("mpu-ns-regions", p_pmsav7_dregion);
         armv7m_dev.set_prop_int("num-irq", p_num_irq);
 

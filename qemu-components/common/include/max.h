@@ -67,6 +67,7 @@ public:
     cci::cci_param<std::string> p_psci_conduit;
     cci::cci_param<uint64_t> p_rvbar;
 
+    TargetSignalSocket<uint64_t> resetvec_in;
     QemuTargetSignalSocket irq_in;
     QemuTargetSignalSocket fiq_in;
     QemuTargetSignalSocket virq_in;
@@ -94,6 +95,7 @@ public:
                          "smc->through smc call")
         , p_rvbar("rvbar", 0ull, "Reset vector base address register value")
 
+        , resetvec_in("resetvec_in")
         , irq_in("irq_in")
         , fiq_in("fiq_in")
         , virq_in("virq_in")
@@ -105,6 +107,10 @@ public:
         , irq_maintenance_out("gicv3_maintenance_interrupt")
         , irq_pmu_out("pmu_interrupt")
     {
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_rvbar.set_value(value);
+            m_cpu.set_prop_uint("rvbar", value);
+        });
         m_external_ev |= irq_in->default_event();
         m_external_ev |= fiq_in->default_event();
         m_external_ev |= virq_in->default_event();
@@ -127,7 +133,7 @@ public:
         cpu.set_prop_bool("start-powered-off", p_start_powered_off);
         cpu.set_prop_int("psci-conduit", get_psci_conduit_val());
 
-        cpu.set_prop_int("rvbar", p_rvbar);
+        cpu.set_prop_uint("rvbar", p_rvbar);
     }
 
     void end_of_elaboration() override

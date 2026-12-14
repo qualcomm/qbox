@@ -23,8 +23,13 @@ cpu_arm_cortexM3::cpu_arm_cortexM3(sc_core::sc_module_name name, QemuInstance& i
     , p_clock_hz("clock_hz", 25000000ull, "CPU clock frequency")
     , p_num_irq("num_irq", 64ull, "Number of external NVIC IRQ inputs")
     , p_init_nsvtor("init_nsvtor", 0, "Reset vector base address")
+    , resetvec_in("resetvec_in")
     , irq_in("irq_in", p_num_irq.get_value(), [](const char* n, size_t) { return new QemuTargetSignalSocket(n); })
 {
+    resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+        p_init_nsvtor.set_value(value);
+        m_dev.set_prop_uint("init-nsvtor", value);
+    });
 }
 
 void cpu_arm_cortexM3::before_end_of_elaboration()
@@ -37,7 +42,7 @@ void cpu_arm_cortexM3::before_end_of_elaboration()
     armv7m_dev.set_prop_bool("start-powered-off", p_start_powered_off);
     armv7m_dev.set_prop_int("mpu-ns-regions", p_pmsav7_dregion);
     armv7m_dev.set_prop_int("num-irq", p_num_irq);
-    armv7m_dev.set_prop_int("init-nsvtor", p_init_nsvtor);
+    armv7m_dev.set_prop_uint("init-nsvtor", p_init_nsvtor);
 
     m_clk = m_inst.get().clock_new(armv7m_dev.get_qemu_obj(), "SYSCLK");
     m_inst.get().clock_set_hz(m_clk, p_clock_hz);
