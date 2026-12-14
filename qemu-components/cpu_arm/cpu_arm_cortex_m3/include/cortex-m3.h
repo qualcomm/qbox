@@ -26,6 +26,7 @@ public:
     cci::cci_param<uint64_t> p_num_irq;
     cci::cci_param<uint64_t> p_init_nsvtor;
 
+    TargetSignalSocket<uint64_t> resetvec_in;
     sc_core::sc_vector<QemuTargetSignalSocket> irq_in;
 
     cpu_arm_cortexM3(const sc_core::sc_module_name& name, sc_core::sc_object* inst);

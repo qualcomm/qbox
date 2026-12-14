@@ -51,6 +51,7 @@ public:
     cci::cci_param<uint64_t> p_reset_cbar;
     cci::cci_param<uint32_t> p_imp_buildoptr;
 
+    TargetSignalSocket<uint64_t> resetvec_in;
     QemuTargetSignalSocket irq_in;
     QemuTargetSignalSocket fiq_in;
     QemuTargetSignalSocket virq_in;
@@ -83,6 +84,7 @@ public:
         , p_num_mpu_hyp_regions("pmsav8r_hdregion", 16, "PMSAv8 MPU number of supported hyp regions")
         , p_reset_cbar("reset_cbar", 0ull, "Reset Configuration Base Address Register")
         , p_imp_buildoptr("imp_buildoptr", 0ull, "IMP_BUILDOPTR Cortex R52 register value")
+        , resetvec_in("resetvec_in")
         , irq_in("irq_in")
         , fiq_in("fiq_in")
         , virq_in("virq_in")
@@ -92,6 +94,10 @@ public:
         , irq_timer_hyp_out("irq_timer_hyp_out")
         , irq_timer_sec_out("irq_timer_sec_out")
     {
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_rvbar.set_value(value);
+            m_cpu.set_prop_uint("rvbar", value);
+        });
     }
 
     void before_end_of_elaboration() override
@@ -107,7 +113,7 @@ public:
         cpu.set_prop_bool("has_el2", p_has_el2);
 
         cpu.set_prop_bool("start-powered-off", p_start_powered_off);
-        cpu.set_prop_int("rvbar", p_rvbar);
+        cpu.set_prop_uint("rvbar", p_rvbar);
         cpu.set_prop_int("psci-conduit", get_psci_conduit_val());
         cpu.set_prop_int("pmsav7-dregion", p_num_mpu_regions);
         cpu.set_prop_int("pmsav8r-hdregion", p_num_mpu_hyp_regions);

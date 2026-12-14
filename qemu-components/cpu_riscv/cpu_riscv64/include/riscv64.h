@@ -26,6 +26,7 @@ public:
 
     // CCI parameters for RISC-V CPU configuration
     cci::cci_param<uint64_t> p_resetvec;
+    TargetSignalSocket<uint64_t> resetvec_in;
     cci::cci_param<bool> p_start_powered_off;
     cci::cci_param<bool> p_pmp;
     cci::cci_param<bool> p_smaia;
@@ -54,11 +55,16 @@ public:
         , irq_in("irq_in", 32)
         // Initialize CCI parameters with default values
         , p_resetvec("resetvec", 0x0, "Reset vector address")
+        , resetvec_in("resetvec_in")
         , p_start_powered_off("start_powered_off", false, "Start and reset the CPU in powered-off state")
         , p_pmp("pmp", false, "Enable Physical Memory Protection")
         , p_smaia("smaia", false, "Enable Smaia (AIA M-mode CSRs)")
         , p_ssaia("ssaia", false, "Enable Ssaia (AIA S-mode CSRs)")
     {
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_resetvec.set_value(value);
+            m_cpu.set_prop_uint("resetvec", value);
+        });
         m_external_ev |= m_irq_ev;
         for (auto& irq : irq_in) {
             m_external_ev |= irq->default_event();
@@ -73,7 +79,7 @@ public:
         cpu.set_prop_int("hartid", m_hartid);
 
         // Set properties from CCI parameters
-        cpu.set_prop_int("resetvec", p_resetvec);
+        cpu.set_prop_uint("resetvec", p_resetvec.get_value());
         cpu.set_prop_bool("start-powered-off", p_start_powered_off);
         cpu.set_prop_bool("pmp", p_pmp);
         if (p_smaia) {

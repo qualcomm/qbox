@@ -26,6 +26,9 @@ public:
     cci::cci_param<uint64_t> p_init_nsvtor;
     cci::cci_param<uint64_t> p_init_svtor;
     QemuTargetSignalSocket irq_in;
+    TargetSignalSocket<uint64_t> resetvec_in;
+    TargetSignalSocket<uint64_t> resetvec_secure_in;
+
     cpu_arm_cortexM55(const sc_core::sc_module_name& name, sc_core::sc_object* o, sc_core::sc_object* nvic)
         : cpu_arm_cortexM55(name, *(dynamic_cast<QemuInstance*>(o)), *(dynamic_cast<nvic_armv7m*>(nvic)))
     {
@@ -39,8 +42,18 @@ public:
         , p_init_nsvtor("init_nsvtor", 0ull, "Non Secure Reset vector base address")
         , p_init_svtor("init_svtor", 0ull, "Secure Reset vector base address")
         , irq_in("irq_in")
+        , resetvec_in("resetvec_in")
+        , resetvec_secure_in("resetvec_secure_in")
     {
         m_nvic.irq_out.bind(irq_in);
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_init_nsvtor.set_value(value);
+            m_dev.set_prop_uint("init-nsvtor", value);
+        });
+        resetvec_secure_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_init_svtor.set_value(value);
+            m_dev.set_prop_uint("init-svtor", value);
+        });
     }
 
     void before_end_of_elaboration() override
@@ -51,8 +64,8 @@ public:
 
         cpu.add_nvic_link();
         cpu.set_prop_bool("start-powered-off", p_start_powered_off);
-        cpu.set_prop_int("init-nsvtor", p_init_nsvtor);
-        cpu.set_prop_int("init-svtor", p_init_svtor);
+        cpu.set_prop_uint("init-nsvtor", p_init_nsvtor);
+        cpu.set_prop_uint("init-svtor", p_init_svtor);
 
         /* ensure the nvic is also created */
         m_nvic.before_end_of_elaboration();

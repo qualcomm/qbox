@@ -50,6 +50,7 @@ public:
     cci::cci_param<uint64_t> p_mimpid;
     cci::cci_param<uint64_t> p_marchid;
     cci::cci_param<uint64_t> p_resetvec;
+    TargetSignalSocket<uint64_t> resetvec_in;
     cci::cci_param<bool> p_smrnmi;
     cci::cci_param<bool> p_smaia;
     cci::cci_param<bool> p_ssaia;
@@ -77,11 +78,16 @@ public:
         , p_mimpid("mimpid", 0, "Implementation ID")
         , p_marchid("marchid", 0, "Architecture ID")
         , p_resetvec("resetvec", 0x0, "Reset vector address")
+        , resetvec_in("resetvec_in")
         , p_smrnmi("smrnmi", false, "Enable Smrnmi (RNMI M-mode CSRs 0x740-0x744)")
         , p_smaia("smaia", false, "Enable Smaia (AIA M-mode CSRs)")
         , p_ssaia("ssaia", false, "Enable Ssaia (AIA S-mode CSRs)")
         , p_clic("clic", "", "CLIC sibling instance")
     {
+        resetvec_in.register_value_changed_cb([this](const uint64_t& value) {
+            p_resetvec.set_value(value);
+            m_cpu.set_prop_uint("resetvec", value);
+        });
         m_external_ev |= m_irq_ev;
         for (auto& irq : irq_in) {
             m_external_ev |= irq->default_event();
@@ -103,7 +109,7 @@ public:
         cpu.set_prop_int("hartid", p_hartid);
 
         // Set properties from CCI parameters
-        cpu.set_prop_int("resetvec", p_resetvec);
+        cpu.set_prop_uint("resetvec", p_resetvec.get_value());
         cpu.set_prop_bool("debug", p_debug);
         cpu.set_prop_bool("pmp", p_pmp);
         cpu.set_prop_bool("mmu", p_mmu);
