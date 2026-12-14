@@ -8,6 +8,146 @@
 
 #include <filesystem>
 
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+
+/*
+ * Lua has one integer type, a signed 64 bit one, but the parameters are typed and a CCI value is
+ * either signed or unsigned: a negative int64 can't be read by an unsigned parameter, a uint64
+ * above INT64_MAX can't be read by a signed one. So every Lua integer in the file is taken as its
+ * unsigned bit pattern (0xffffffffffffffff and -1 are the same integer, UINT64_MAX), and the
+ * configuration gets a uint64. That is what a uint64_t parameter wants, and it is also right for
+ * any signed parameter as long as the value is not negative.
+ *
+ * A negative value for a signed parameter has to be marked: i64(-1) is stored as an int64. It is
+ * a userdata that carries the integer with its signedness. GET() gives one for the value of a
+ * signed parameter, so that it is written back as a signed integer.
+ */
+static const char* const LUA_I64_METATABLE = "qbox.int64";
+
+static int lua_pushi64(lua_State* L, int64_t val)
+{
+    *static_cast<int64_t*>(lua_newuserdata(L, sizeof(int64_t))) = val;
+    luaL_setmetatable(L, LUA_I64_METATABLE);
+    return 1;
+}
+
+static int lua_i64_tostring(lua_State* L)
+{
+    auto* v = static_cast<int64_t*>(luaL_checkudata(L, 1, LUA_I64_METATABLE));
+    lua_pushfstring(L, "%s", std::to_string(*v).c_str());
+    return 1;
+}
+
+static int lua_i64(lua_State* L)
+{
+    if (luaL_testudata(L, 1, LUA_I64_METATABLE)) {
+        lua_settop(L, 1);
+        return 1;
+    }
+
+    int64_t val;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        const char* s = lua_tostring(L, 1);
+        char* end = nullptr;
+        errno = 0;
+        val = std::strtoll(s, &end, 0);
+        // strtoll gives LLONG_MIN/MAX on overflow, and accepts an empty string or trailing garbage
+        if (errno == ERANGE || end == s || *end != '\0') {
+            return luaL_argerror(L, 1, "not a signed 64 bit integer");
+        }
+    } else {
+        val = static_cast<int64_t>(luaL_checkinteger(L, 1));
+    }
+
+    return lua_pushi64(L, val);
+}
+
+static void lua_i64_push_operand(lua_State* L, int idx)
+{
+    if (auto* v = static_cast<int64_t*>(luaL_testudata(L, idx, LUA_I64_METATABLE))) {
+        lua_pushinteger(L, static_cast<lua_Integer>(*v));
+    } else if (lua_type(L, idx) == LUA_TNUMBER) {
+        lua_pushvalue(L, idx);
+    } else {
+        luaL_error(L, "attempt to perform arithmetic between an i64 and a %s (needs a number or an i64)",
+                   luaL_typename(L, idx));
+    }
+}
+
+static int lua_i64_arith(lua_State* L)
+{
+    const int op = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
+    lua_i64_push_operand(L, 1);
+    // for the unary operators Lua passes the operand twice, lua_arith() wants one
+    if (op != LUA_OPUNM && op != LUA_OPBNOT) lua_i64_push_operand(L, 2);
+    lua_arith(L, op);
+
+    if (lua_isinteger(L, -1)) {
+        return lua_pushi64(L, static_cast<int64_t>(lua_tointeger(L, -1)));
+    }
+    return 1; // a float
+}
+
+static int lua_i64_compare(lua_State* L)
+{
+    const int op = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
+    lua_i64_push_operand(L, 1);
+    lua_i64_push_operand(L, 2);
+    lua_pushboolean(L, lua_compare(L, -2, -1, op));
+    return 1;
+}
+
+static int lua_i64_eq(lua_State* L)
+{
+    auto* a = static_cast<int64_t*>(luaL_testudata(L, 1, LUA_I64_METATABLE));
+    auto* b = static_cast<int64_t*>(luaL_testudata(L, 2, LUA_I64_METATABLE));
+    lua_pushboolean(L, a && b && *a == *b);
+    return 1;
+}
+
+static void lua_register_i64(lua_State* L)
+{
+    if (luaL_newmetatable(L, LUA_I64_METATABLE)) {
+        static const struct {
+            const char* name;
+            lua_CFunction fn;
+            lua_Integer arg; // the upvalue
+        } metamethods[] = {
+            { "__tostring", lua_i64_tostring, 0 },   { "__add", lua_i64_arith, LUA_OPADD },
+            { "__sub", lua_i64_arith, LUA_OPSUB },   { "__mul", lua_i64_arith, LUA_OPMUL },
+            { "__mod", lua_i64_arith, LUA_OPMOD },   { "__pow", lua_i64_arith, LUA_OPPOW },
+            { "__div", lua_i64_arith, LUA_OPDIV },   { "__idiv", lua_i64_arith, LUA_OPIDIV },
+            { "__band", lua_i64_arith, LUA_OPBAND }, { "__bor", lua_i64_arith, LUA_OPBOR },
+            { "__bxor", lua_i64_arith, LUA_OPBXOR }, { "__shl", lua_i64_arith, LUA_OPSHL },
+            { "__shr", lua_i64_arith, LUA_OPSHR },   { "__unm", lua_i64_arith, LUA_OPUNM },
+            { "__bnot", lua_i64_arith, LUA_OPBNOT }, { "__eq", lua_i64_eq, 0 },
+            { "__lt", lua_i64_compare, LUA_OPLT },   { "__le", lua_i64_compare, LUA_OPLE },
+        };
+        for (const auto& m : metamethods) {
+            lua_pushinteger(L, m.arg);
+            lua_pushcclosure(L, m.fn, 1);
+            lua_setfield(L, -2, m.name);
+        }
+    }
+    lua_pop(L, 1);
+    lua_pushcfunction(L, lua_i64);
+    lua_setglobal(L, "i64");
+}
+
+static bool lua_cci_is_signed_type(const std::type_info& t)
+{
+    return t == typeid(signed char) || t == typeid(short) || t == typeid(int) || t == typeid(long) ||
+           t == typeid(long long) || (std::is_signed<char>::value && t == typeid(char)) ||
+           t == typeid(sc_dt::sc_int_base) || t == typeid(sc_dt::sc_signed);
+}
+
 int lua_cci_get_val(lua_State* L)
 {
     if (!lua_checkstack(L, 1)) {
@@ -25,21 +165,19 @@ int lua_cci_get_val(lua_State* L)
         abort();
     }
     cci::cci_value cci_val;
+    bool is_signed = false;
     auto h = broker.get_param_handle(std::string(cci_param_full_name));
     if (h.is_valid()) {
         cci_val = h.get_cci_value();
+        is_signed = lua_cci_is_signed_type(h.get_type_info());
     } else {
         cci_val = broker.get_preset_cci_value(cci_param_full_name);
     }
 
     if (cci_val.is_bool()) {
         lua_pushboolean(L, static_cast<int>(cci_val.get_bool()));
-    } else if (cci_val.is_int()) {
-        lua_pushinteger(L, static_cast<lua_Integer>(cci_val.get_int()));
-    } else if (cci_val.is_int64()) {
-        lua_pushinteger(L, static_cast<lua_Integer>(cci_val.get_int64()));
-    } else if (cci_val.is_uint()) {
-        lua_pushinteger(L, static_cast<lua_Integer>(cci_val.get_uint()));
+    } else if (cci_val.is_int64() && (is_signed || cci_val.get_int64() < 0)) {
+        lua_pushi64(L, cci_val.get_int64());
     } else if (cci_val.is_uint64()) {
         lua_pushinteger(L, static_cast<lua_Integer>(cci_val.get_uint64()));
     } else if (cci_val.is_double()) {
@@ -110,6 +248,7 @@ int gs::LuaFile_Tool::config(cci::cci_broker_handle a_broker, const char* a_conf
     lua_setglobal(L, "config_chunk");
     lua_pushcfunction(L, lua_cci_get_val);
     lua_setglobal(L, "GET");
+    lua_register_i64(L);
 
     /**
      * To set lua global variables set_g_vars_from_cmdline() can be called here:
@@ -251,7 +390,7 @@ int gs::LuaFile_Tool::setParamsFromLuaTable(cci::cci_broker_handle a_broker, lua
             } else {
                 cci::cci_value val;
                 if (lua_isinteger(L, -1)) {
-                    val = cci::cci_value(static_cast<int64_t>(lua_tointeger(L, -1)));
+                    val = cci::cci_value(static_cast<uint64_t>(lua_tointeger(L, -1)));
                 } else {
                     val = cci::cci_value(static_cast<double>(lua_tonumber(L, -1)));
                 }
@@ -315,9 +454,23 @@ int gs::LuaFile_Tool::setParamsFromLuaTable(cci::cci_broker_handle a_broker, lua
             }
             break;
 
+        case LUA_TUSERDATA:
+            if (auto* i64 = static_cast<int64_t*>(luaL_testudata(L, -1, LUA_I64_METATABLE))) {
+                // a signed integer, marked by i64() in the Lua file
+                cci::cci_value val(static_cast<int64_t>(*i64));
+                std::string keys = key;
+                a_broker.set_preset_cci_value(rel(keys), val);
+                if (GC_LUA_VERBOSE) {
+                    SCP_INFO(()) << "(SET int64) " << rel(keys).c_str() << " = " << val.to_json().c_str();
+                }
+                if (should_inc_integer_index_count) ++integer_index_count;
+            } else if (GC_LUA_DEBUG) {
+                SCP_INFO(()) << "(" << lua_typename(L, lua_type(L, -1)) << ") " << key;
+            }
+            break;
+
         case LUA_TFUNCTION:
         case LUA_TNIL:
-        case LUA_TUSERDATA:
         case LUA_TTHREAD:
         case LUA_TLIGHTUSERDATA:
         default:
