@@ -553,8 +553,7 @@ private:
             break;
         }
 
-        info << " address:"
-             << "0x" << std::hex << trans.get_address();
+        info << " address:" << "0x" << std::hex << trans.get_address();
         info << " len:" << trans.get_data_length();
         unsigned char* ptr = trans.get_data_ptr();
         if ((trans.get_command() == tlm::TLM_READ_COMMAND && trans.get_response_status() == tlm::TLM_OK_RESPONSE) ||
@@ -885,23 +884,6 @@ private:
 #if defined(THREAD_SAFE) and THREAD_SAFE
     std::mutex m_init_mutex;
 #endif
-    std::list<std::string> get_matching_children(cci::cci_broker_handle broker, const std::string& prefix,
-                                                 const std::vector<cci_name_value_pair>& list)
-    {
-        size_t prefix_len = prefix.length() + 1; // +1 for the dot separator
-        std::list<std::string> children;
-        for (const auto& p : list) {
-            if (p.first.find(prefix) == 0) {
-                // Extract the child name after the prefix
-                std::string child = p.first.substr(prefix_len, p.first.find(".", prefix_len) - prefix_len);
-                children.push_back(child);
-            }
-        }
-        children.sort();
-        children.unique();
-        return children;
-    }
-
     /**
      * @brief Performs lazy initialization of the router's address map (thread-safe).
      *
@@ -933,11 +915,19 @@ private:
         }
 
         // Perform initialization
-        // Get filtered range and convert to vector to materialize the results
-        auto all_alias_range = m_broker.get_unconsumed_preset_values([](const std::pair<std::string, cci_value>& iv) {
-            return iv.first.find(".aliases.") != std::string::npos;
-        });
-        std::vector<cci_name_value_pair> all_alias(all_alias_range.begin(), all_alias_range.end());
+        // A gs::ConfigurableBroker finds the aliases of a target by prefix. Any other broker can only be asked with a
+        // predicate that scans all of its presets, which would be once per target: take one snapshot per router then.
+        const bool prefix_lookup = dynamic_cast<const gs::ConfigurableBroker*>(
+            &gs::ConfigurableBroker::get_broker_interface(m_broker));
+        std::vector<cci_name_value_pair> all_alias;
+
+        if (!prefix_lookup) {
+            auto all_alias_range = m_broker.get_unconsumed_preset_values(
+                [](const std::pair<std::string, cci_value>& iv) {
+                    return iv.first.find(".aliases.") != std::string::npos;
+                });
+            all_alias = std::vector<cci_name_value_pair>(all_alias_range.begin(), all_alias_range.end());
+        }
 
         for (auto& ti_ptr : bound_targets) {
             std::string name = ti_ptr->name;
@@ -967,20 +957,20 @@ private:
             ti_ptr->priority = gs::cci_get_d<uint32_t>(m_broker, name + ".priority", 0);
 
             SCP_INFO((D[ti_ptr->index]), ti_ptr->name)
-                << "Address map " << ti_ptr->name << " at address "
-                << "0x" << std::hex << ti_ptr->address << " size "
+                << "Address map " << ti_ptr->name << " at address " << "0x" << std::hex << ti_ptr->address << " size "
                 << "0x" << std::hex << ti_ptr->size << (ti_ptr->use_offset ? " (with relative address) " : " ")
                 << "priority : " << ti_ptr->priority;
             if (ti_ptr->chained) SCP_DEBUG(())("{} is chained so debug will be suppressed", ti_ptr->name);
 
             // Add the shared_ptr to the address map
             m_address_map.add(ti_ptr);
-            for (std::string n : get_matching_children(m_broker, (ti_ptr->name + ".aliases"), all_alias)) {
+            for (std::string n : prefix_lookup ? gs::sc_cci_children(m_broker, ti_ptr->name + ".aliases")
+                                               : gs::sc_cci_children(all_alias, ti_ptr->name + ".aliases")) {
                 std::string alias_name = ti_ptr->name + ".aliases." + n;
                 uint64_t address = gs::cci_get<uint64_t>(m_broker, alias_name + ".address");
                 uint64_t size = gs::cci_get<uint64_t>(m_broker, alias_name + ".size");
-                SCP_INFO((D[ti_ptr->index]), ti_ptr->name)("Adding alias {} {:#x} (size: {})", alias_name, address,
-                                                           size);
+                SCP_INFO((D[ti_ptr->index]), ti_ptr->name)
+                ("Adding alias {} {:#x} (size: {})", alias_name, address, size);
 
                 // Create a new shared_ptr for the alias, copying from the current ti_ptr state
                 std::shared_ptr<target_info> alias_ti_ptr = std::make_shared<target_info>(*ti_ptr);
