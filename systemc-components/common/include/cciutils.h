@@ -195,6 +195,53 @@ std::string sc_cci_leaf_name(std::string name);
 std::list<std::string> sc_cci_children(sc_core::sc_module_name name);
 
 /**
+ * @brief like sc_cci_children(sc_module_name), but for an explicit broker, e.g. one stored at construction time
+ * and used later, when cci_get_broker() would no longer return the module's broker
+ *
+ * @param broker the broker to query
+ * @param name name whose children are wanted
+ * @return std::list<std::string>
+ */
+std::list<std::string> sc_cci_children(cci::cci_broker_handle broker, const std::string& name);
+
+/**
+ * @brief like sc_cci_children(broker, name), but for values that were already fetched, e.g. one snapshot that is
+ * searched for many names. Values that do not start with name + "." are skipped.
+ *
+ * @param values name/value pairs, e.g. from sc_cci_values_with_prefix() or get_unconsumed_preset_values()
+ * @param name name whose children are wanted
+ * @return std::list<std::string>
+ */
+std::list<std::string> sc_cci_children(const std::vector<std::pair<std::string, cci::cci_value>>& values,
+                                       const std::string& name);
+
+/**
+ * @brief return the 'unconsumed' preset values (including those of parent brokers) whose name starts with prefix
+ *
+ * Replaces broker.get_unconsumed_preset_values(pred) for predicates that start with a prefix match: that form
+ * costs O(all parameters) per call, this one only visits the parameters starting with prefix.
+ *
+ * @param broker the broker to query
+ * @param prefix names have to start with this
+ * @param pred optional extra filter for the entries matching prefix
+ */
+std::vector<std::pair<std::string, cci::cci_value>> sc_cci_values_with_prefix(
+    cci::cci_broker_handle broker, const std::string& prefix,
+    const std::function<bool(const std::pair<std::string, cci::cci_value>&)>& pred = nullptr);
+
+/**
+ * @brief ignore ('consume' for the purpose of unconsumed reporting) all presets, including those of parent
+ * brokers, whose name starts with prefix
+ *
+ * Replaces broker.ignore_unconsumed_preset_values(pred) for predicates that start with a prefix match: that form
+ * costs O(all parameters) per call, this one only visits the parameters starting with prefix.
+ *
+ * @param broker the broker to update
+ * @param prefix names have to start with this
+ */
+void sc_cci_ignore_with_prefix(cci::cci_broker_handle broker, const std::string& prefix);
+
+/**
  * @brief return a list of 'unconsumed' items in the module matching the base name given, plus '_'
  * and a numeric value typically this would be a list of items from an sc_vector Can be used inside
  * or outside the heirarchy
@@ -342,6 +389,66 @@ public:
             names.emplace_back(*current++);
         }
         return names;
+    }
+
+    /**
+     * @brief Unconsumed preset values of @p broker and its parents whose name starts with @p prefix.
+     *
+     * Only visits the matching range of each broker instead of every preset, like
+     * get_unconsumed_preset_names_with_prefix(). Static and not virtual, so a PrivateConfigurableBroker hiding its
+     * parent is not taken into account.
+     */
+    static std::vector<cci_name_value_pair> get_unconsumed_values_with_prefix(const cci_broker_if& broker,
+                                                                              const std::string& prefix)
+    {
+        std::vector<cci_name_value_pair> values;
+        const auto* cbroker = dynamic_cast<const ConfigurableBroker*>(&broker);
+        if (!cbroker) {
+            // any other broker can only be asked with a predicate
+            for (const auto& value : broker.get_unconsumed_preset_values([&prefix](const cci_name_value_pair& iv) {
+                     return iv.first.compare(0, prefix.length(), prefix) == 0;
+                 })) {
+                values.emplace_back(value);
+            }
+            return values;
+        }
+        for (auto it = cbroker->m_unignored.lower_bound(prefix);
+             it != cbroker->m_unignored.end() && it->compare(0, prefix.length(), prefix) == 0; ++it) {
+            auto value_it = cbroker->m_unignored_values.find(*it);
+            values.emplace_back(*it, value_it != cbroker->m_unignored_values.end()
+                                         ? value_it->second
+                                         : cbroker->get_preset_cci_value(*it));
+        }
+        if (cbroker->has_parent) {
+            auto parent_values = get_unconsumed_values_with_prefix(cbroker->m_parent, prefix);
+            values.insert(values.end(), parent_values.begin(), parent_values.end());
+        }
+        return values;
+    }
+
+    /**
+     * @brief Ignore the unconsumed preset values of @p broker and its parents whose name starts with @p prefix.
+     *
+     * Same effect as ignore_unconsumed_preset_values() with a prefix predicate, but only visits the matching range
+     * of each broker instead of every preset.
+     */
+    static void ignore_unconsumed_values_with_prefix(cci_broker_if& broker, const std::string& prefix)
+    {
+        auto* cbroker = dynamic_cast<ConfigurableBroker*>(&broker);
+        if (!cbroker) {
+            // The predicate may be kept by the broker, so it must not refer to the caller's prefix
+            broker.ignore_unconsumed_preset_values(
+                [prefix](const cci_name_value_pair& iv) { return iv.first.compare(0, prefix.length(), prefix) == 0; });
+            return;
+        }
+        if (cbroker->has_parent) {
+            ignore_unconsumed_values_with_prefix(cbroker->m_parent, prefix);
+        }
+        auto it = cbroker->m_unignored.lower_bound(prefix);
+        while (it != cbroker->m_unignored.end() && it->compare(0, prefix.length(), prefix) == 0) {
+            cbroker->m_help_helper->clear_unused(*it);
+            it = cbroker->m_unignored.erase(it);
+        }
     }
 
 protected:

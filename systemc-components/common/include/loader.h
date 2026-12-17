@@ -120,33 +120,6 @@ private:
     std::function<void(const uint8_t* data, uint64_t offset, uint64_t len)> write_cb;
     bool m_use_callback = false;
 
-    std::list<std::string> sc_cci_children(sc_core::sc_module_name name)
-    {
-        std::list<std::string> children;
-        const std::string prefix = std::string(name) + ".";
-        const size_t prefix_length = prefix.length();
-        const auto append_child = [&children, prefix_length](const std::string& full_name) {
-            children.push_back(full_name.substr(prefix_length, full_name.find(".", prefix_length) - prefix_length));
-        };
-        const auto& broker = ConfigurableBroker::get_broker_interface(m_broker);
-        if (const auto* configurable_broker = dynamic_cast<const ConfigurableBroker*>(&broker)) {
-            for (const auto& full_name : configurable_broker->get_unconsumed_preset_names_with_prefix(prefix)) {
-                append_child(full_name);
-            }
-        } else {
-            auto uncon = m_broker.get_unconsumed_preset_values(
-                [&prefix, prefix_length](const std::pair<std::string, cci::cci_value>& iv) {
-                    return iv.first.compare(0, prefix_length, prefix) == 0;
-                });
-            for (const auto& p : uncon) {
-                append_child(p.first);
-            }
-        }
-        children.sort();
-        children.unique();
-        return children;
-    }
-
     void send(uint64_t addr, uint8_t* data, uint64_t len)
     {
         if (m_use_callback) {
@@ -161,8 +134,7 @@ private:
             trans.set_streaming_width(len);
             trans.set_byte_enable_length(0);
             if (initiator_socket->transport_dbg(trans) != len) {
-                SCP_FATAL(()) << name() << " : Error loading data to memory @ "
-                              << "0x" << std::hex << addr;
+                SCP_FATAL(()) << name() << " : Error loading data to memory @ " << "0x" << std::hex << addr;
             }
         }
     }
@@ -241,8 +213,9 @@ protected:
                     file_data_len = std::filesystem::file_size(std::filesystem::path(file));
                     file_offset = 0;
                 }
-                SCP_INFO(())("Loading binary file: {} starting at offset: {:#x} with size: {:#x} to addr: {:#x}", file,
-                             file_offset, file_data_len, addr);
+                SCP_INFO(())
+                ("Loading binary file: {} starting at offset: {:#x} with size: {:#x} to addr: {:#x}", file, file_offset,
+                 file_data_len, addr);
                 file_load(file, addr, file_offset, file_data_len);
                 read = true;
             }
@@ -285,11 +258,11 @@ protected:
                               << "use 'bin_file' to load a prebuilt DTB";
                 return;
             }
-            if (sc_cci_children((name + ".dtb").c_str()).size()) {
+            if (gs::sc_cci_children(m_broker, name + ".dtb").size()) {
                 dtb_load(name + ".dtb", addr);
                 read = true;
             }
-            if (sc_cci_children((name + ".data").c_str()).size()) {
+            if (gs::sc_cci_children(m_broker, name + ".data").size()) {
                 bool byte_swap = false;
                 gs::cci_get<bool>(m_broker, name + ".byte_swap", byte_swap);
                 SCP_INFO(())("Loading config data to {:#x}", addr);
@@ -304,7 +277,7 @@ protected:
     void end_of_elaboration()
     {
         int i = 0;
-        auto children = sc_cci_children(name());
+        auto children = gs::sc_cci_children(m_broker, name());
         for (std::string s : children) {
             if (std::count_if(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) {
                 load(std::string(name()) + "." + s);
@@ -404,7 +377,7 @@ public:
 private:
     void data_load(std::string param, uint64_t addr, bool byte_swap)
     {
-        for (std::string s : sc_cci_children(param.c_str())) {
+        for (std::string s : gs::sc_cci_children(m_broker, param)) {
             if (std::count_if(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) {
                 union {
                     uint32_t d;
@@ -427,7 +400,7 @@ private:
      */
     void dtb_load(const std::string& param, uint64_t addr)
     {
-        for (const std::string& child : sc_cci_children(param.c_str())) {
+        for (const std::string& child : gs::sc_cci_children(m_broker, param)) {
             if (child != "base" && child != "overlays" && child != "dump") {
                 SCP_FATAL(()) << "'" << param << "': unknown key '" << child << "' (expected base, overlays, dump)";
                 return;
@@ -452,7 +425,7 @@ private:
         }
         // sc_cci_children returns sorted strings ("10" < "2"), so count the
         // entries and require exactly the indices 0..N-1.
-        const size_t n_overlays = sc_cci_children(ov_key.c_str()).size();
+        const size_t n_overlays = gs::sc_cci_children(m_broker, ov_key).size();
         for (size_t i = 0; i < n_overlays; ++i) {
             const std::string key = ov_key + "." + std::to_string(i);
             std::string overlay;

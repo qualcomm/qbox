@@ -12,6 +12,7 @@
 #include <libgsutils.h>
 #include <argparser.h>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
 #include <systemc>
 #include <scp/report.h>
@@ -46,6 +47,21 @@ public:
     cci::cci_param<int> value;
 
     ReexposedPresetParamModule(const sc_core::sc_module_name& n): sc_core::sc_module(n), value("value", 0) {}
+};
+
+/*
+ * Module with a broker of its own. <name>.local and <name>.sub.local are kept in this broker, everything else
+ * goes to the parent broker.
+ */
+class ChildBrokerModule : public sc_core::sc_module
+{
+public:
+    gs::ConfigurableBroker m_broker;
+
+    ChildBrokerModule(const sc_core::sc_module_name& n)
+        : sc_core::sc_module(n), m_broker({ { "local", cci::cci_value(1) }, { "sub.local", cci::cci_value(2) } })
+    {
+    }
 };
 
 /*
@@ -206,4 +222,132 @@ TEST(ccitest, reexposed_preset_value_keeps_cached_value)
         [&name](const cci::cci_name_value_pair& value) { return value.first == name; });
     ASSERT_EQ(std::distance(values.begin(), values.end()), 1);
     EXPECT_EQ(values.begin()->second.get_int(), 42);
+}
+
+/*
+ * Tests of the ranged access to unconsumed values.
+ *
+ * Every test uses its own name prefix, so that it neither sees nor disturbs what the other tests leave in the
+ * global broker. Per module <name>, the presets are
+ *   <name>.local          = 1  (child broker)
+ *   <name>.sub.local      = 2  (child broker)
+ *   <name>.parent         = 3  (global broker)
+ *   <name>.sub.parent     = 4  (global broker)
+ *   <name>_other.parent   = 5  (global broker, shares the text of the prefix, but is not below <name>.)
+ */
+static ChildBrokerModule* make_child_broker_module(const std::string& name)
+{
+    cci::cci_originator originator(name + "_test");
+    test_broker->set_preset_cci_value(name + ".parent", cci::cci_value(3), originator);
+    test_broker->set_preset_cci_value(name + ".sub.parent", cci::cci_value(4), originator);
+    test_broker->set_preset_cci_value(name + "_other.parent", cci::cci_value(5), originator);
+    // Never deleted, like the modules above: a ConfigurableBroker does not unregister itself, so the next module
+    // created after its destruction would find the stale broker as its parent
+    return new ChildBrokerModule(name.c_str());
+}
+
+// name -> integer value, relative to the module name, to be able to compare two different modules
+static std::map<std::string, int> relative_int_values(const std::vector<cci::cci_name_value_pair>& values,
+                                                      const std::string& module_name)
+{
+    std::map<std::string, int> result;
+    for (const auto& value : values) {
+        EXPECT_EQ(value.first.compare(0, module_name.length(), module_name), 0) << value.first;
+        result[value.first.substr(module_name.length())] = value.second.get_int();
+    }
+    return result;
+}
+
+TEST(ccitest, unconsumed_values_with_prefix_cover_broker_and_parent)
+{
+    const std::string name = "prefix_values_mod";
+    auto mod = make_child_broker_module(name);
+
+    auto values = gs::ConfigurableBroker::get_unconsumed_values_with_prefix(mod->m_broker, name + ".");
+    EXPECT_THAT(relative_int_values(values, name),
+                testing::UnorderedElementsAre(testing::Pair(".local", 1), testing::Pair(".sub.local", 2),
+                                              testing::Pair(".parent", 3), testing::Pair(".sub.parent", 4)));
+
+    values = gs::ConfigurableBroker::get_unconsumed_values_with_prefix(mod->m_broker, name + ".sub.");
+    EXPECT_THAT(relative_int_values(values, name),
+                testing::UnorderedElementsAre(testing::Pair(".sub.local", 2), testing::Pair(".sub.parent", 4)));
+}
+
+TEST(ccitest, ignore_unconsumed_values_with_prefix_covers_broker_and_parent)
+{
+    const std::string name = "ignore_prefix_mod";
+    auto mod = make_child_broker_module(name);
+
+    gs::ConfigurableBroker::ignore_unconsumed_values_with_prefix(mod->m_broker, name + ".sub.");
+    auto values = gs::ConfigurableBroker::get_unconsumed_values_with_prefix(mod->m_broker, name);
+    EXPECT_THAT(relative_int_values(values, name),
+                testing::UnorderedElementsAre(testing::Pair(".local", 1), testing::Pair(".parent", 3),
+                                              testing::Pair("_other.parent", 5)));
+
+    // names that merely start with the same text are kept, the global broker was updated too
+    gs::ConfigurableBroker::ignore_unconsumed_values_with_prefix(mod->m_broker, name + ".");
+    values = gs::ConfigurableBroker::get_unconsumed_values_with_prefix(mod->m_broker, name);
+    EXPECT_THAT(relative_int_values(values, name), testing::UnorderedElementsAre(testing::Pair("_other.parent", 5)));
+    values = gs::ConfigurableBroker::get_unconsumed_values_with_prefix(*test_broker, name);
+    EXPECT_THAT(relative_int_values(values, name), testing::UnorderedElementsAre(testing::Pair("_other.parent", 5)));
+}
+
+TEST(ccitest, ignore_unconsumed_values_with_prefix_is_equivalent_to_a_predicate)
+{
+    const std::string by_prefix = "ignore_equiv_prefix_mod";
+    const std::string by_predicate = "ignore_equiv_pred_mod";
+    auto mod_prefix = make_child_broker_module(by_prefix);
+    auto mod_predicate = make_child_broker_module(by_predicate);
+
+    // a prefix without the trailing '.' on purpose, so that <name>_other is part of what is ignored
+    const std::string ignored_suffix = ".sub";
+    gs::ConfigurableBroker::ignore_unconsumed_values_with_prefix(mod_prefix->m_broker, by_prefix + ignored_suffix);
+    mod_predicate->m_broker.ignore_unconsumed_preset_values(
+        [&](const cci::cci_name_value_pair& value) { return value.first.find(by_predicate + ignored_suffix) == 0; });
+
+    auto remaining_by_prefix = mod_prefix->m_broker.get_unconsumed_preset_values(
+        [&](const cci::cci_name_value_pair& value) { return value.first.find(by_prefix) == 0; });
+    auto remaining_by_predicate = mod_predicate->m_broker.get_unconsumed_preset_values(
+        [&](const cci::cci_name_value_pair& value) { return value.first.find(by_predicate) == 0; });
+    EXPECT_EQ(relative_int_values({ remaining_by_prefix.begin(), remaining_by_prefix.end() }, by_prefix),
+              relative_int_values({ remaining_by_predicate.begin(), remaining_by_predicate.end() }, by_predicate));
+    EXPECT_THAT(relative_int_values({ remaining_by_prefix.begin(), remaining_by_prefix.end() }, by_prefix),
+                testing::UnorderedElementsAre(testing::Pair(".local", 1), testing::Pair(".parent", 3),
+                                              testing::Pair("_other.parent", 5)));
+}
+
+TEST(ccitest, broker_handle_helpers_use_the_ranged_access)
+{
+    const std::string name = "handle_helpers_mod";
+    auto mod = make_child_broker_module(name);
+    auto handle = mod->m_broker.create_broker_handle(cci::cci_originator("handle_helpers_test"));
+
+    auto with_prefix = gs::sc_cci_values_with_prefix(handle, name + ".sub.");
+    EXPECT_EQ(with_prefix.size(), 2);
+
+    gs::sc_cci_ignore_with_prefix(handle, name + ".sub.");
+    EXPECT_EQ(gs::sc_cci_values_with_prefix(handle, name + ".sub.").size(), 0);
+    EXPECT_EQ(gs::sc_cci_values_with_prefix(handle, name + ".").size(), 2); // local and parent
+}
+
+TEST(ccitest, ignore_unconsumed_values_with_prefix_works_for_other_brokers)
+{
+    cci_utils::consuming_broker plain("plain_broker");
+    cci::cci_originator originator("plain_broker_test");
+    plain.set_preset_cci_value("plain_ignore.a", cci::cci_value(1), originator);
+    plain.set_preset_cci_value("plain_ignore.b", cci::cci_value(2), originator);
+    plain.set_preset_cci_value("plain_keep.a", cci::cci_value(3), originator);
+
+    EXPECT_EQ(gs::ConfigurableBroker::get_unconsumed_values_with_prefix(plain, "plain_ignore.").size(), 2);
+
+    {
+        // The broker keeps the filter, so it must not depend on the argument that is passed
+        std::string prefix = std::string("plain_ignore") + ".";
+        gs::ConfigurableBroker::ignore_unconsumed_values_with_prefix(plain, prefix);
+        prefix.assign(prefix.size(), 'x');
+    }
+
+    auto remaining = plain.get_unconsumed_preset_values();
+    ASSERT_EQ(remaining.size(), 1);
+    EXPECT_EQ(remaining[0].first, "plain_keep.a");
 }

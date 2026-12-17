@@ -301,11 +301,7 @@ private:
         m_cci_children_cache.clear();
         m_cci_bind_params_cache.clear();
         const std::string container_prefix = std::string(name()) + ".";
-        for (const auto& value : m_broker.get_unconsumed_preset_values()) {
-            if (value.first.find(container_prefix) != 0) {
-                continue;
-            }
-
+        for (const auto& value : gs::sc_cci_values_with_prefix(m_broker, container_prefix)) {
             const std::string relative_name = value.first.substr(container_prefix.size());
             const size_t module_end = relative_name.find('.');
             if (module_end == std::string::npos) {
@@ -455,15 +451,11 @@ public:
         if (params_cache_it != m_moduletype_params_cache.end()) {
             all_params = params_cache_it->second;
         } else {
-            auto params_range = m_broker.get_unconsumed_preset_values(
-                [&container_full_name](const std::pair<std::string, cci::cci_value>& iv) {
-                    return iv.first.find(container_full_name + ".") == 0 &&
-                           iv.first.find(".moduletype") != std::string::npos &&
+            all_params = gs::sc_cci_values_with_prefix(
+                m_broker, container_full_name + ".", [](const std::pair<std::string, cci::cci_value>& iv) {
+                    return iv.first.find(".moduletype") != std::string::npos &&
                            iv.first.find(".moduletype") == iv.first.length() - 11;
                 });
-            for (const auto& param : params_range) {
-                all_params.push_back(param);
-            }
             m_moduletype_params_cache[container_full_name] = all_params;
         }
 
@@ -549,10 +541,9 @@ public:
 
             if (child_is_container) {
                 // Get bind parameters for this container child
-                auto child_params = m_broker.get_unconsumed_preset_values(
-                    [&child_config_name](const std::pair<std::string, cci::cci_value>& iv) {
-                        return iv.first.find(child_config_name + ".") == 0 &&
-                               iv.first.find(".bind") != std::string::npos;
+                auto child_params = gs::sc_cci_values_with_prefix(
+                    m_broker, child_config_name + ".", [](const std::pair<std::string, cci::cci_value>& iv) {
+                        return iv.first.find(".bind") != std::string::npos;
                     });
 
                 for (const auto& param : child_params) {
@@ -597,13 +588,10 @@ public:
         }
 
         // Check the container's own bind parameters (outside config table)
-        auto container_params = m_broker.get_unconsumed_preset_values(
-            [&container_full_name](const std::pair<std::string, cci::cci_value>& iv) {
-                std::string param_name = iv.first;
-                // Match pattern: container_full_name.<param>.bind but not container_full_name.config.*
-                return param_name.find(container_full_name + ".") == 0 &&
-                       param_name.find(".config.") == std::string::npos &&
-                       param_name.find(".bind") != std::string::npos;
+        // Match pattern: container_full_name.<param>.bind but not container_full_name.config.*
+        auto container_params = gs::sc_cci_values_with_prefix(
+            m_broker, container_full_name + ".", [](const std::pair<std::string, cci::cci_value>& iv) {
+                return iv.first.find(".config.") == std::string::npos && iv.first.find(".bind") != std::string::npos;
             });
 
         for (const auto& param : container_params) {
@@ -713,10 +701,7 @@ public:
             std::string mod_full_path = module_name + "." + mod;
 
             // Query broker for this module's parameters
-            auto mod_params = m_broker.get_unconsumed_preset_values(
-                [&mod_full_path](const std::pair<std::string, cci::cci_value>& iv) {
-                    return iv.first.find(mod_full_path + ".") == 0;
-                });
+            auto mod_params = gs::sc_cci_values_with_prefix(m_broker, mod_full_path + ".");
 
             for (const auto& param : mod_params) {
                 const std::string& param_name = param.first;
