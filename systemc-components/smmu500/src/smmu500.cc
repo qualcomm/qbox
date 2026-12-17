@@ -48,6 +48,7 @@ smmu500<BUSWIDTH>::smmu500(sc_core::sc_module_name _name)
     , p_ato("ato", true, "")
     , p_version("version", 0x21, "")
     , p_idr2("idr2", 0x7111, "")
+    , p_fsr_reset_value("fsr_reset_value", 0, "Context-bank FSR reset value")
     , p_num_tbu("num_tbu", 1, "")
     , socket("target_socket")
     , dma_socket("dma")
@@ -99,7 +100,11 @@ void smmu500<BUSWIDTH>::start_of_simulation()
                   << std::hex << static_cast<uint32_t>(SIDR0_NUMSMRG);
     SMMU_TBU_PWR_STATUS = (1u << static_cast<uint32_t>(p_num_tbu)) - 1;
     smmu500_update_global_irq();
-    for (unsigned int cb = 0; cb < p_num_cb; ++cb) smmu500_update_ctx_irq(cb);
+    const uint32_t fsr_reset_value = static_cast<uint32_t>(p_fsr_reset_value);
+    for (unsigned int cb = 0; cb < p_num_cb; ++cb) {
+        SMMU_CB_FSR[cb] = fsr_reset_value;
+        smmu500_update_ctx_irq(cb);
+    }
 }
 
 template <unsigned int BUSWIDTH>

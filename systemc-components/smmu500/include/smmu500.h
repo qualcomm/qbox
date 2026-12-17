@@ -123,6 +123,7 @@ public:
     cci::cci_param<bool> p_ato;
     cci::cci_param<uint8_t> p_version;
     cci::cci_param<uint32_t> p_idr2;
+    cci::cci_param<uint32_t> p_fsr_reset_value;
     cci::cci_param<uint8_t> p_num_tbu;
 
     tlm_utils::multi_passthrough_target_socket<smmu500, BUSWIDTH> socket;
