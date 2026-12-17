@@ -502,7 +502,7 @@ private:
             std::memcpy(data, state.data() + access.address, length);
         } else if (txn.is_write()) {
             std::memcpy(state.data() + access.address, data, length);
-            if (access.non_secure) smmu500_handle_non_secure_gr0_write(access.address);
+            if (access.non_secure) smmu500_handle_non_secure_gr0_write(access.address, length);
         } else {
             txn.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
             return false;
@@ -544,7 +544,7 @@ private:
         std::memcpy(m_non_secure_gr0_shadow.data() + address, &value, sizeof(value));
     }
 
-    void smmu500_handle_non_secure_gr0_write(uint64_t address)
+    void smmu500_handle_non_secure_gr0_write(uint64_t address, uint64_t length = sizeof(uint32_t))
     {
         struct GatCommand {
             uint64_t high_offset;
@@ -575,17 +575,18 @@ private:
             SMMU_TLBIVAH64_LOW.get_offset(),
             SMMU_TLBIVAH64_HIGH.get_offset(),
         } };
-        const auto gat = [this, address](bool write, bool stage2, bool unprivileged) {
-            const uint64_t value = (static_cast<uint64_t>(smmu500_non_secure_gr0_read32(address)) << 32) |
-                                   smmu500_non_secure_gr0_read32(address - sizeof(uint32_t));
+        const auto gat = [this](uint64_t high_offset, bool write, bool stage2, bool unprivileged) {
+            const uint64_t value = (static_cast<uint64_t>(smmu500_non_secure_gr0_read32(high_offset)) << 32) |
+                                   smmu500_non_secure_gr0_read32(high_offset - sizeof(uint32_t));
             smmu500_gat(value, write, stage2, unprivileged, true);
         };
 
         const auto gat_command = std::find_if(
-            gat_commands.cbegin(), gat_commands.cend(),
-            [address](const GatCommand& command) { return command.high_offset == address; });
+            gat_commands.cbegin(), gat_commands.cend(), [address, length](const GatCommand& command) {
+                return smmu500_range_within(command.high_offset, sizeof(uint32_t), address, length);
+            });
         if (gat_command != gat_commands.cend()) {
-            gat(gat_command->write, gat_command->stage2, gat_command->unprivileged);
+            gat(gat_command->high_offset, gat_command->write, gat_command->stage2, gat_command->unprivileged);
             return;
         }
         if (smmu500_offset_in(address, vmid_invalidate_offsets)) {
@@ -634,6 +635,27 @@ private:
             return;
         }
         const uint64_t address = txn.get_address();
+        if (txn.is_write() && txn.get_data_length() == sizeof(uint64_t) && txn.get_byte_enable_length() == 0 &&
+            txn.get_data_ptr() != nullptr && (access.address & 3u) == 0) {
+            unsigned char* const data = txn.get_data_ptr();
+            tlm::tlm_generic_payload half;
+            half.set_command(tlm::TLM_WRITE_COMMAND);
+            half.set_data_length(sizeof(uint32_t));
+            half.set_streaming_width(sizeof(uint32_t));
+            half.set_byte_enable_length(0);
+            for (uint64_t off = 0; off < sizeof(uint64_t); off += sizeof(uint32_t)) {
+                half.set_address(access.address + off);
+                half.set_data_ptr(data + off);
+                half.set_dmi_allowed(false);
+                half.set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
+                m_register_socket->b_transport(half, delay);
+                if (half.get_response_status() != tlm::TLM_OK_RESPONSE) break;
+            }
+            txn.set_response_status(half.get_response_status());
+            txn.set_address(address);
+            txn.set_dmi_allowed(false);
+            return;
+        }
         txn.set_address(access.address);
         m_register_socket->b_transport(txn, delay);
         txn.set_address(address);
