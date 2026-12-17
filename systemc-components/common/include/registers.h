@@ -8,6 +8,8 @@
 #define GS_REGISTERS_H
 
 #include <type_traits>
+#include <cstdlib>
+#include <map>
 
 #include <systemc>
 #include <cci_configuration>
@@ -26,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace gs {
@@ -228,6 +231,67 @@ class proxy_data_array
     scp::scp_logger_cache& SCP_LOGGER_NAME();
     TYPE* m_dmi = nullptr;
 
+    std::map<uint64_t, TYPE> get_reset_values() const
+    {
+        std::map<uint64_t, TYPE> values;
+
+        std::string name;
+        if (sc_core::sc_object* module = sc_core::sc_get_current_object()) {
+            name = std::string(module->name()) + sc_core::SC_HIERARCHY_CHAR;
+        }
+        name += m_path_name + sc_core::SC_HIERARCHY_CHAR + "reset_value";
+
+        cci::cci_broker_handle broker = cci::cci_get_broker();
+        const uint64_t number = p_number.get_value();
+        std::unordered_set<std::string> used; // the presets that were read
+
+        auto add = [&](uint64_t index, const std::string& preset_name, const cci::cci_value& value) {
+            uint64_t wide = 0;
+            if (!value.try_get(wide) || wide > std::numeric_limits<TYPE>::max()) {
+                SCP_FATAL(())
+                ("{}: {} = {} is not a number that fits in an element of the register ({} bytes)", m_path_name,
+                 preset_name, value.to_json(), sizeof(TYPE));
+            }
+            values[index] = static_cast<TYPE>(wide);
+            used.insert(preset_name);
+        };
+
+        if (number == 1) {
+            // a register with a single element: `<module>.<path>.reset_value`
+            if (broker.has_preset_value(name)) {
+                add(0, name, broker.get_preset_cci_value(name));
+            }
+        } else {
+            // the elements of any other register: `<module>.<path>.reset_value.<index>`
+            const std::string prefix = name + sc_core::SC_HIERARCHY_CHAR;
+            auto presets = broker.get_unconsumed_preset_values(
+                [&prefix](const std::pair<std::string, cci::cci_value>& iv) { return iv.first.rfind(prefix, 0) == 0; });
+            for (const auto& preset : presets) {
+                const std::string index_str = preset.first.substr(prefix.size());
+                const uint64_t index = std::strtoull(index_str.c_str(), nullptr, 10);
+                if (index_str != std::to_string(index)) {
+                    SCP_FATAL(())
+                    ("{}: invalid reset_value parameter '{}', expected '{}<index>' with the index of an element of the "
+                     "register, counted from 0",
+                     m_path_name, preset.first, prefix);
+                }
+                if (index >= number) {
+                    SCP_FATAL(())
+                    ("{}: {} is set but the register only has {} elements", m_path_name, preset.first, number);
+                }
+                add(index, preset.first, preset.second);
+            }
+        }
+
+        if (!used.empty()) {
+            broker.ignore_unconsumed_preset_values(
+                [used = std::move(used)](const std::pair<std::string, cci::cci_value>& iv) {
+                    return used.count(iv.first) != 0;
+                });
+        }
+        return values;
+    }
+
     void check_dmi()
     {
         tlm::tlm_generic_payload m_txn;
@@ -264,6 +328,10 @@ public:
 
     tlm_utils::simple_initiator_socket<proxy_data_array, DEFAULT_TLM_BUSWIDTH> initiator_socket;
 
+private:
+    const std::map<uint64_t, TYPE> m_reset_values;
+
+public:
     void get(TYPE* dst, uint64_t idx = 0, uint64_t length = 1)
     {
         sc_assert(idx + length <= p_number);
@@ -480,7 +548,22 @@ public:
 
     void invalidate_direct_mem_ptr(sc_dt::uint64 start, sc_dt::uint64 end) { m_dmi = nullptr; }
 
+    bool has_reset_value() const { return !m_reset_values.empty(); }
+
+    bool apply_reset_value()
+    {
+        if (!has_reset_value()) return false;
+
+        for (const auto& [index, value] : m_reset_values) {
+            TYPE reset_value = value;
+            set_bytes(&reset_value, byte_offset_for_element(index), false);
+        }
+        SCP_DEBUG(())("Applied reset_value to {} element(s) of {}", m_reset_values.size(), m_path_name);
+        return true;
+    }
+
 protected:
+    virtual uint64_t byte_offset_for_element(uint64_t index) const { return p_stride.get_value() * index; }
     virtual bool has_element_masks() const { return false; }
     virtual TYPE mask_for_element(uint64_t index) const { return p_mask.get_value(); }
     virtual TYPE mask_for_byte_offset(uint64_t byte_offset) const { return p_mask.get_value(); }
@@ -503,6 +586,7 @@ public:
         , p_mask(path_name + ".target_socket.mask", mask, " R/W mask, 0 means read only, and 1 means write/read")
         , p_relative_addresses(path_name + ".target_socket.relative_addresses", true,
                                "allow relative_addresses for this register")
+        , m_reset_values(get_reset_values())
     {
         initiator_socket.register_invalidate_direct_mem_ptr(this,
                                                             &gs::proxy_data_array<TYPE>::invalidate_direct_mem_ptr);
@@ -673,6 +757,13 @@ public:
                                           txn_data_len / sizeof(TYPE));
         set(reinterpret_cast<TYPE*>(captured_txn_data.data()), idx, txn_data_len / sizeof(TYPE), false);
         memcpy(txn_data_ptr, captured_txn_data.data(), txn_data_len);
+    }
+
+protected:
+    void start_of_simulation() override
+    {
+        port_fnct::start_of_simulation();
+        proxy_data<TYPE>::apply_reset_value();
     }
 };
 
@@ -1248,6 +1339,15 @@ public:
     }
 
 protected:
+    // See gs_register<TYPE>::start_of_simulation()
+    void start_of_simulation() override
+    {
+        port_fnct::start_of_simulation();
+        proxy_data_array<ELEM>::apply_reset_value();
+    }
+
+    uint64_t byte_offset_for_element(uint64_t flat_index) const override { return byte_offset_for_flat(flat_index); }
+
     bool has_element_masks() const override { return !m_element_masks.empty(); }
 
     ELEM mask_for_element(uint64_t flat_index) const override
