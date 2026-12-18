@@ -1276,9 +1276,10 @@ private:
             req.s2_enabled = false;
             break;
         case 2:
-            req.stage = 1;
-            req.s2_enabled = false;
-            break;
+            *pa = va;
+            *prot = IOMMU_NONE;
+            if (fault_addr) *fault_addr = va;
+            return true;
         case 3:
             req.stage = 1;
             req.s2_enabled = true;
@@ -1382,7 +1383,8 @@ private:
         fault_attrs.non_secure = non_secure;
         fault_attrs.address_translation = true;
 
-        if (cb >= p_num_cb) {
+        const unsigned int nr_cb = std::min<unsigned int>(p_num_cb, SMMU_MAX_CB);
+        if (cb >= nr_cb || static_cast<uint32_t>(SMMU_CBAR[cb][CBAR_TYPE]) == 2) {
             smmu500_record_global_fault(1u << 0, non_secure);
             if (non_secure) {
                 smmu500_non_secure_gr0_write32(SMMU_GPAR.get_offset(), 1);
@@ -1512,7 +1514,8 @@ public:
             return ret;
         }
         const unsigned int nr_cb = std::min<unsigned int>(p_num_cb, SMMU_MAX_CB);
-        if (s2cr_type != 0 || cb >= static_cast<int>(nr_cb)) { // Fault/reserved/invalid context
+        if (s2cr_type != 0 || cb >= static_cast<int>(nr_cb) ||
+            static_cast<uint32_t>(SMMU_CBAR[cb][CBAR_TYPE]) == 2) { // Fault/reserved/invalid context
             smmu500_report_global_fault(ret, 1u << 0, fault_attrs.non_secure, global_control, record_fault);
             return ret;
         }
