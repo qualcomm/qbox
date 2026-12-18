@@ -55,7 +55,7 @@ std::string gs::sc_cci_leaf_name(std::string name) { return name.substr(name.fin
 
 /**
  * @brief return a list of 'unconsumed' children from the given module name, can be used inside
- * or outside the heirarchy
+ * or outside the hierarchy
  *
  * @param name
  * @return std::list<std::string>
@@ -65,16 +65,46 @@ std::list<std::string> gs::sc_cci_children(sc_core::sc_module_name name)
     cci_broker_handle m_broker = (sc_core::sc_get_current_object())
                                      ? cci_get_broker()
                                      : cci_get_global_broker(cci_originator("gs__sc_cci_children"));
+    return sc_cci_children(m_broker, std::string(name));
+}
+
+std::list<std::string> gs::sc_cci_children(cci::cci_broker_handle broker, const std::string& name)
+{
+    return sc_cci_children(sc_cci_values_with_prefix(broker, name + "."), name);
+}
+
+std::list<std::string> gs::sc_cci_children(const std::vector<std::pair<std::string, cci::cci_value>>& values,
+                                           const std::string& name)
+{
     std::list<std::string> children;
-    int l = strlen(name) + 1;
-    auto uncon = m_broker.get_unconsumed_preset_values(
-        [&name](const std::pair<std::string, cci_value>& iv) { return iv.first.find(std::string(name) + ".") == 0; });
-    for (auto p : uncon) {
-        children.push_back(p.first.substr(l, p.first.find(".", l) - l));
+    const std::string prefix = name + ".";
+    for (const auto& p : values) {
+        if (p.first.compare(0, prefix.length(), prefix) == 0) {
+            children.push_back(p.first.substr(prefix.length(), p.first.find(".", prefix.length()) - prefix.length()));
+        }
     }
     children.sort();
     children.unique();
     return children;
+}
+
+std::vector<std::pair<std::string, cci::cci_value>> gs::sc_cci_values_with_prefix(
+    cci::cci_broker_handle broker, const std::string& prefix,
+    const std::function<bool(const std::pair<std::string, cci::cci_value>&)>& pred)
+{
+    std::vector<std::pair<std::string, cci_value>> values;
+    for (auto& value : ConfigurableBroker::get_unconsumed_values_with_prefix(
+             ConfigurableBroker::get_broker_interface(broker), prefix)) {
+        if (!pred || pred(value)) {
+            values.emplace_back(std::move(value));
+        }
+    }
+    return values;
+}
+
+void gs::sc_cci_ignore_with_prefix(cci::cci_broker_handle broker, const std::string& prefix)
+{
+    ConfigurableBroker::ignore_unconsumed_values_with_prefix(ConfigurableBroker::get_broker_interface(broker), prefix);
 }
 
 // #pragma GCC diagnostic ignored "-Wunused-function"

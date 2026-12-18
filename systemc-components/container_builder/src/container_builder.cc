@@ -29,10 +29,7 @@ void container_builder::dispatch(const std::string& _name)
 
     std::string config_table_prefix;
 
-    auto all_config_params = m_broker.get_unconsumed_preset_values(
-        [&_name](const std::pair<std::string, cci_value>& iv) {
-            return iv.first.find(_name + ".config.") != std::string::npos;
-        });
+    auto all_config_params = gs::sc_cci_values_with_prefix(m_broker, _name + ".config.");
 
     for (const auto& param : all_config_params) {
         if (param.first.find(".config.") != std::string::npos) {
@@ -81,9 +78,7 @@ void container_builder::dispatch(const std::string& _name)
         m_broker.lock_preset_value(old_name);
     }
 
-    m_broker.ignore_unconsumed_preset_values([&config_table_prefix](const std::pair<std::string, cci_value>& iv) {
-        return iv.first.find(config_table_prefix) == 0;
-    });
+    gs::sc_cci_ignore_with_prefix(m_broker, config_table_prefix);
 }
 
 void container_builder::redirect_socket_params(const std::string& _name)
@@ -296,8 +291,12 @@ void container_builder::redirect_socket_params(const std::string& _name)
         }
     }
 
-    for (const auto& param : preset_params) {
-        cache_alias_param(param);
+    // The binds above are already rewritten in the broker, so this sees their final values. cache_alias_param()
+    // keeps only parameters whose first path component is an alias, which a prefix lookup per alias already ensures.
+    for (const auto& alias_name : redirect_order) {
+        for (const auto& param : gs::sc_cci_values_with_prefix(m_broker, container_prefix + alias_name + ".")) {
+            cache_alias_param(param);
+        }
     }
 
     for (const auto& alias_name : redirect_order) {
@@ -312,15 +311,12 @@ void container_builder::redirect_socket_params(const std::string& _name)
         }
     }
 
-    m_broker.ignore_unconsumed_preset_values([this, container_prefix](const std::pair<std::string, cci_value>& iv) {
-        if (iv.first.find(container_prefix) != 0) {
-            return false;
+    for (const auto& alias_name : redirect_order) {
+        // Aliases are matched on the first path component of a parameter, so one with a '.' in it never matched
+        if (alias_name.find('.') == std::string::npos) {
+            gs::sc_cci_ignore_with_prefix(m_broker, container_prefix + alias_name + ".");
         }
-        const std::string relative_name = iv.first.substr(container_prefix.length());
-        const size_t dot_pos = relative_name.find('.');
-        return dot_pos != std::string::npos &&
-               m_socket_redirects.find(relative_name.substr(0, dot_pos)) != m_socket_redirects.end();
-    });
+    }
 }
 
 std::string container_builder::get_socket_redirect_cycle(const std::map<std::string, std::string>& socket_redirects)
