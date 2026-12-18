@@ -350,3 +350,9 @@ function(qbox_extra_add_test target)
 endfunction(qbox_extra_add_test)
 
 add_subdirectory(display)
+
+if(UNIX)
+    qbox_extra_add_test(interrupt-backend-adapter-test interrupt-backend-adapter-test.cc)
+    target_link_libraries(interrupt-backend-adapter-test PRIVATE aplic_sifive riscv_aclint_mtimer)
+    set_tests_properties(interrupt-backend-adapter-test PROPERTIES TIMEOUT 60)
+endif()
