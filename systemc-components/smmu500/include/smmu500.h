@@ -1016,7 +1016,7 @@ private:
             unsigned int startlevel = extract32(req->tcr[stage], 6, 2);
             level = 3 - startlevel;
             if (grainsize == 12) level = 2 - startlevel;
-            if (!check_s2_startlevel(true, outputsize, level, inputsize, stride)) goto do_fault;
+            if (!check_s2_startlevel(true, p_pamax, level, inputsize, stride)) goto do_fault;
         }
 
         if (req->stage == 2) {
