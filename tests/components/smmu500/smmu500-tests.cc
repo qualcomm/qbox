@@ -1037,14 +1037,30 @@ TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationUsesSmallestPageSize)
     ASSERT_EQ(read_memory32(0x1234), 0u);
 }
 
-TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationRejectsInvalidStage2ContextBank)
+TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationInvalidStage2ContextBankBypassesWithoutGFRE)
 {
     configure_nested_identity_context();
     smmu.SMMU_CBAR[0][smmu.CBAR_S2_CBNDX] = 2;
 
     const auto entry = translate();
+    ASSERT_EQ(entry.perm, gs::smmu500<>::IOMMU_RW);
+    ASSERT_EQ(entry.addr_mask, UINT64_MAX);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_NSGFSR), smmu500_test_regs::ICF);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_TF]);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_TF]);
+}
+
+TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationInvalidStage2ContextBankFaultsWithGFRE)
+{
+    configure_nested_identity_context();
+    smmu.SMMU_CBAR[0][smmu.CBAR_S2_CBNDX] = 2;
+    smmu.SMMU_NSCR0 = smmu500_test_regs::GFRE;
+
+    const auto entry = translate();
     ASSERT_EQ(entry.perm, gs::smmu500<>::IOMMU_NONE);
-    ASSERT_TRUE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_TF]);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_NSGFSR), smmu500_test_regs::ICF);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_TF]);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_TF]);
 }
 
 TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationRejectsOversizedStage1TableIpa)
@@ -1054,7 +1070,9 @@ TEST_BENCH(smmu500_multi_tbu_test_bench, NestedTranslationRejectsOversizedStage1
 
     const auto entry = translate();
     ASSERT_EQ(entry.perm, gs::smmu500<>::IOMMU_NONE);
-    ASSERT_TRUE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_ASF]);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_ASF]);
+    ASSERT_TRUE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_ASF]);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_NSGFSR), 0u);
 }
 
 TEST_BENCH(smmu500_multi_tbu_test_bench, NestedStage1FaultStopsBeforeStage2)
@@ -1086,9 +1104,26 @@ TEST_BENCH(smmu500_multi_tbu_test_bench, NestedStage2FaultDuringStage1WalkSetsPT
 
     uint32_t value = 0;
     ASSERT_EQ(tbu_read32(0x1234, value), tlm::TLM_ADDRESS_ERROR_RESPONSE);
-    const uint32_t fsynr0 = mmio_read32(smmu.SMMU_CB_FSYNR0.get_offset());
+    const uint64_t stage2_fsynr0 = smmu.SMMU_CB_FSYNR0.get_offset() + 0x1000;
+    const uint64_t stage2_ipafar = smmu.SMMU_CB_IPAFAR_LOW.get_offset() + 0x1000;
+    const uint32_t fsynr0 = mmio_read32(stage2_fsynr0);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_PF]);
+    ASSERT_TRUE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_PF]);
     ASSERT_TRUE(fsynr0 & smmu500_test_regs::FSYNR0_PTWF);
-    ASSERT_EQ(mmio_read32(smmu.SMMU_CB_IPAFAR_LOW.get_offset()), 0x6008u);
+    ASSERT_EQ((fsynr0 >> 16) & 0x7fu, 0u);
+    ASSERT_EQ(mmio_read32(stage2_ipafar), 0x6008u);
+}
+
+TEST_BENCH(smmu500_multi_tbu_test_bench, NestedFinalStage2FaultRecordsStage2ContextBank)
+{
+    configure_nested_identity_context();
+    write_memory64(0x201040, 0);
+
+    ASSERT_EQ(tbu_write32(0x1234, 0xA5A5A5A5), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_TF]);
+    ASSERT_TRUE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_TF]);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[1]) & (3u << 9), 1u << 9);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_NSGFSR), 0u);
 }
 
 TEST_BENCH(smmu500_test_bench, TTBR1HighVAUsesUpperTranslationTable)
@@ -1275,14 +1310,16 @@ TEST_BENCH(smmu500_test_bench, MultipleFaultsSetMultiAndPreserveFirstSyndrome)
     ASSERT_EQ(mmio_read32(smmu.SMMU_CB_IPAFAR_LOW.get_offset()), first_ipafar);
 }
 
-TEST_BENCH(smmu500_multi_tbu_test_bench, NestedStage2FaultRecordsStage1ContextBank)
+TEST_BENCH(smmu500_multi_tbu_test_bench, NestedStage2FaultRecordsStage2ContextBank)
 {
     configure_nested_stage2_fault_from_cb1();
 
     ASSERT_EQ(tbu_write32(0x1234, 0xA5A5A5A5), tlm::TLM_ADDRESS_ERROR_RESPONSE);
-    const uint64_t fsynr0 = smmu.SMMU_CB_FSYNR0.get_offset() + 0x1000;
+    const uint64_t fsynr0 = smmu.SMMU_CB_FSYNR0.get_offset();
+    ASSERT_TRUE(smmu.SMMU_CB_FSR[0][smmu.CB_FSR_TF]);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[1][smmu.CB_FSR_TF]);
     ASSERT_EQ((mmio_read32(fsynr0) >> 16) & 0x7fu, 1u);
-    ASSERT_EQ(mmio_read32(smmu.SMMU_CB_IPAFAR_LOW.get_offset() + 0x1000), 0x8000u);
+    ASSERT_EQ(mmio_read32(smmu.SMMU_CB_IPAFAR_LOW.get_offset()), 0x8000u);
 }
 
 TEST_BENCH(smmu500_context_irq_test_bench, ContextFaultFSRWriteOneToClear)
@@ -1294,8 +1331,38 @@ TEST_BENCH(smmu500_context_irq_test_bench, ContextFaultFSRWriteOneToClear)
     ASSERT_TRUE(irq.level);
 
     mmio_write32(smmu.SMMU_CB_FSR.get_offset(), smmu500_test_regs::CB_FSR_PF);
-    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[0]), 0u);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[0]), 0x400u);
     ASSERT_FALSE(irq.level);
+}
+
+TEST_BENCH(smmu500_context_irq_test_bench, FSRRestorePreservesFormatAndSS)
+{
+    configure_page_table(0x8000, true);
+    smmu.SMMU_CB_SCTLR[0][smmu.CB_SCTLR_CFIE] = 1;
+
+    ASSERT_EQ(tbu_write32(0x1234, 0xA5A5A5A5), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    ASSERT_TRUE(irq.level);
+
+    constexpr uint32_t fsr_ss = 1u << 30;
+    constexpr uint32_t fsr_format_v7l = 1u << 9;
+    mmio_write32(smmu.SMMU_CB_FSRRESTORE.get_offset(), smmu500_test_regs::CB_FSR_TF | fsr_format_v7l | fsr_ss);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[0]), 0x400u | smmu500_test_regs::CB_FSR_TF);
+    ASSERT_TRUE(irq.level);
+
+    mmio_write32(smmu.SMMU_CB_FSRRESTORE.get_offset(), fsr_format_v7l | fsr_ss);
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[0]), 0x400u);
+    ASSERT_FALSE(irq.level);
+}
+
+TEST_BENCH(smmu500_context_irq_test_bench, ContextFormatIsVisibleInFSRWithoutFault)
+{
+    constexpr unsigned int cb = 0;
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[cb]), 0u);
+
+    mmio_write32(smmu.SMMU_CBA2R.get_offset() + cb * sizeof(uint32_t), 1u << 0);
+
+    ASSERT_EQ(static_cast<uint32_t>(smmu.SMMU_CB_FSR[cb]), 0x400u);
+    ASSERT_FALSE(smmu.SMMU_CB_FSR[cb][smmu.CB_FSR_PF]);
 }
 
 TEST_BENCH(smmu500_test_bench, TBUIdentityReadWriteAndDebug)

@@ -156,6 +156,9 @@ private:
     static constexpr uint32_t CB_FSR_PF_MASK = 1u << 3;
     static constexpr uint32_t CB_FSR_EF_MASK = 1u << 4;
     static constexpr uint32_t CB_FSR_ASF_MASK = 1u << 7;
+    static constexpr uint32_t CB_FSR_FORMAT_MASK = 3u << 9;
+    static constexpr uint32_t CB_FSR_FORMAT_V7L = 1u << 9;
+    static constexpr uint32_t CB_FSR_FORMAT_V8L = 2u << 9;
     static constexpr uint32_t CB_FSR_MULTI_MASK = 1u << 31;
     static constexpr uint32_t CB_FSR_FAULT_MASK = CB_FSR_TF_MASK | CB_FSR_AFF_MASK | CB_FSR_PF_MASK | CB_FSR_EF_MASK |
                                                   CB_FSR_ASF_MASK;
@@ -242,9 +245,12 @@ private:
         bool nested = false;
         bool internal_walk = false;
         bool suppress_fault = false;
+        uint64_t transaction_addr = 0;
         bool ipafar_valid = false;
         uint64_t ipafar = 0;
         unsigned int s1_cb = 0;
+        unsigned int fault_cb = 0;
+        int fault_level = 0;
         uint8_t mid = 0;
         uint8_t pid = 0;
         uint8_t bid = 0;
@@ -775,6 +781,10 @@ private:
         const uint32_t old_fsr = static_cast<uint32_t>(SMMU_CB_FSR[cb]);
         const bool multiple = (old_fsr & CB_FSR_FAULT_MASK) != 0;
         uint32_t new_fsr = old_fsr | smmu500_fault_status(req->fault);
+        if (!multiple) {
+            const uint32_t format = SMMU_CBA2R[cb][CBA2R_VA64] ? CB_FSR_FORMAT_V8L : CB_FSR_FORMAT_V7L;
+            new_fsr = (new_fsr & ~CB_FSR_FORMAT_MASK) | format;
+        }
         if (multiple) new_fsr |= CB_FSR_MULTI_MASK;
         SMMU_CB_FSR[cb] = new_fsr;
         req->err = true;
@@ -782,12 +792,19 @@ private:
             SCP_WARN(()) << "SMMU context fault: CB " << std::dec << cb << " SID 0x" << std::hex << req->sid << " VA 0x"
                          << req->va << " stage " << std::dec << req->stage << " level " << level << " reason "
                          << smmu500_fault_name(req->fault) << (req->walk_fault ? " during page-table walk" : "");
-            const uint64_t ipafar = req->ipafar_valid ? req->ipafar : req->va;
+            uint64_t ipafar = req->ipafar_valid ? req->ipafar : req->va;
+            const uint32_t type = SMMU_CBAR[cb][CBAR_TYPE];
+            const bool transaction = !req->address_translation;
+            if (transaction && ipafar == (req->transaction_addr & ~SMMU_ADDRMASK)) {
+                ipafar |= req->transaction_addr & SMMU_PAGEMASK;
+            }
             SMMU_CB_IPAFAR_LOW[cb] = static_cast<uint32_t>(ipafar);
             SMMU_CB_IPAFAR_HIGH[cb] = static_cast<uint32_t>(ipafar >> 32);
-            if (req->stage == 2) {
-                SMMU_CB_FAR_LOW[cb] = static_cast<uint32_t>(req->va);
-                SMMU_CB_FAR_HIGH[cb] = static_cast<uint32_t>(req->va >> 32);
+            const bool record_far = transaction && (type == 0 || type == 3);
+            if (req->stage == 2 || record_far) {
+                const uint64_t fault_address = record_far ? ipafar : req->va;
+                SMMU_CB_FAR_LOW[cb] = static_cast<uint32_t>(fault_address);
+                SMMU_CB_FAR_HIGH[cb] = static_cast<uint32_t>(fault_address >> 32);
             }
 
             uint32_t syn = static_cast<uint32_t>(level) & 0x3;
@@ -1056,8 +1073,11 @@ private:
                 if (s2req.err) {
                     req->ipafar = descaddr;
                     req->ipafar_valid = true;
+                    req->stage = s2req.stage;
                     req->fault = s2req.fault;
                     req->walk_fault = true;
+                    cb = s2req.fault_cb;
+                    level = s2req.fault_level;
                     goto do_fault;
                 }
                 descaddr = s2req.pa;
@@ -1237,6 +1257,8 @@ private:
         return;
 
     do_fault:
+        req->fault_cb = cb;
+        req->fault_level = level;
         if (req->walk_fault && have_descriptor) {
             SCP_WARN(()) << "SMMU failed descriptor: CB " << std::dec << cb << " address 0x" << std::hex
                          << last_descaddr << " value 0x" << last_desc;
@@ -1247,13 +1269,13 @@ private:
         dump_state();
         req->err = true;
         if (!req->internal_walk && !req->suppress_fault) {
-            const unsigned int fault_cb = (req->nested && req->stage == 2) ? req->s1_cb : cb;
-            smmu500_fault(fault_cb, req, level);
+            smmu500_fault(cb, req, level);
         }
     }
 
     bool smmu500_at64(unsigned int cb, uint64_t va, bool wr, bool s2, uint64_t* pa, int* prot, uint64_t* page_size,
-                      uint64_t* fault_addr, const FaultAttrs& fault_attrs, uint64_t trace_id = 0, uint64_t sid = 0)
+                      const FaultAttrs& fault_attrs, uint64_t trace_id = 0, uint64_t sid = 0,
+                      uint64_t transaction_addr = 0)
     {
         unsigned int s2_cb = 0;
         const unsigned int nr_cb = std::min<unsigned int>(p_num_cb, SMMU_MAX_CB);
@@ -1304,6 +1326,7 @@ private:
 
         req.access = wr ? IOMMU_WO : IOMMU_RO;
         req.page_size = *page_size;
+        req.transaction_addr = transaction_addr;
         s1_page_size = req.page_size;
         req.privileged = fault_attrs.privileged;
         req.instruction = fault_attrs.instruction;
@@ -1316,16 +1339,17 @@ private:
         req.bid = fault_attrs.bid;
 
         if (req.s2_enabled && req.s2_cb >= nr_cb) {
-            req.err = true;
-            req.fault = FaultKind::Translation;
             req.pa = va;
-            req.prot = IOMMU_NONE;
-            if (!req.suppress_fault) smmu500_fault(cb, &req, 0);
+            if (!req.suppress_fault) smmu500_record_global_fault(1u << 0, req.non_secure);
+            /* An unimplemented context-bank reference is an ICF, not a
+             * context-bank translation fault. As with other global faults,
+             * GFRE controls whether it aborts the transaction or bypasses. */
+            req.err = (smmu500_global_control(req.non_secure) & SCR0_GFRE_MASK) != 0;
+            req.prot = req.err ? IOMMU_NONE : IOMMU_RW;
             *pa = req.pa;
             *prot = req.prot;
-            *page_size = req.page_size;
-            if (fault_addr) *fault_addr = va;
-            return true;
+            *page_size = req.err ? req.page_size : 64;
+            return req.err;
         }
 
         if (req.s2_enabled) {
@@ -1359,14 +1383,14 @@ private:
         *pa = req.pa;
         *prot = req.prot;
         *page_size = req.page_size;
-        if (fault_addr) *fault_addr = req.ipafar_valid ? req.ipafar : (req.err ? req.va : va);
         return req.err;
     }
 
     bool smmu500_at(unsigned int cb, uint64_t va, bool wr, bool s2, uint64_t* pa, int* prot, uint64_t* page_size,
-                    uint64_t* fault_addr, const FaultAttrs& fault_attrs, uint64_t trace_id = 0, uint64_t sid = 0)
+                    const FaultAttrs& fault_attrs, uint64_t trace_id = 0, uint64_t sid = 0,
+                    uint64_t transaction_addr = 0)
     {
-        return smmu500_at64(cb, va, wr, s2, pa, prot, page_size, fault_addr, fault_attrs, trace_id, sid);
+        return smmu500_at64(cb, va, wr, s2, pa, prot, page_size, fault_attrs, trace_id, sid, transaction_addr);
     }
 
     void smmu500_gat(uint64_t v, bool wr, bool s2, bool unprivileged, bool non_secure = false)
@@ -1395,7 +1419,7 @@ private:
         }
 
         SCP_INFO(()) << "ATS: va=0x" << std::hex << va << " cb=0x" << cb << " wr=" << wr << " s2=" << s2;
-        bool err = smmu500_at(cb, va, wr, s2, &pa, &prot, &page_size, nullptr, fault_attrs);
+        bool err = smmu500_at(cb, va, wr, s2, &pa, &prot, &page_size, fault_attrs);
 
         if (non_secure) {
             smmu500_non_secure_gr0_write32(SMMU_GPAR.get_offset(), static_cast<uint32_t>(pa | err));
@@ -1465,7 +1489,6 @@ public:
         }
         uint64_t pa = va;
         int prot;
-        uint64_t fault_addr = va;
         bool err = false;
         const uint16_t master_id = smmu500_compose_stream_id(static_cast<uint32_t>(sid), addr, address_carries_csid);
         const uint32_t transport_stream_bits = address_carries_csid ? static_cast<uint32_t>(master_id & 0xfu) : 0;
@@ -1521,23 +1544,11 @@ public:
         }
 
         bool wr = (txn.get_command() == tlm::TLM_WRITE_COMMAND);
-        const bool fault_latched = (static_cast<uint32_t>(SMMU_CB_FSR[cb]) & CB_FSR_FAULT_MASK) != 0;
-        /* A later fault must still reach smmu500_fault so the TRM-defined
-         * MULTI status bit is set. Only non-recording probes, such as DMI
-         * lookups, suppress fault status updates. */
-        err = smmu500_at(cb, va, wr, true, &pa, &prot, &page_size, &fault_addr, fault_attrs, trace_id, master_id);
+        const uint64_t transaction_addr = va | (addr & SMMU_PAGEMASK);
+        err = smmu500_at(cb, va, wr, true, &pa, &prot, &page_size, fault_attrs, trace_id, master_id, transaction_addr);
         ret.translated_addr = pa;
         ret.perm = (IOMMUAccessFlags)prot;
         if (err) {
-            if (record_fault && !fault_latched) {
-                const uint64_t recorded_addr = (fault_addr == va) ? (va | (addr & SMMU_PAGEMASK)) : fault_addr;
-                SMMU_CB_IPAFAR_LOW[cb] = static_cast<uint32_t>(recorded_addr);
-                SMMU_CB_IPAFAR_HIGH[cb] = static_cast<uint32_t>(recorded_addr >> 32);
-                if (SMMU_CBAR[cb][CBAR_TYPE] == 0 || SMMU_CBAR[cb][CBAR_TYPE] == 3) {
-                    SMMU_CB_FAR_LOW[cb] = static_cast<uint32_t>(recorded_addr);
-                    SMMU_CB_FAR_HIGH[cb] = static_cast<uint32_t>(recorded_addr >> 32);
-                }
-            }
             memset(&ret, 0, sizeof ret);
             ret.iova = addr;
             ret.perm = IOMMU_NONE;
