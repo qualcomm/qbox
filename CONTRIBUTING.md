@@ -30,6 +30,24 @@ In general, contributors should develop on branches based off of `main` and pull
     ```
 
 1. Make your changes, add tests, and make sure the tests still pass.
+1. Add a copyright notice and a license marker near the top of new source files, using the file's comment syntax. For example:
+
+    ```c
+    /*
+     * Copyright (c) <year> <copyright holder>. All rights reserved.
+     * SPDX-License-Identifier: <SPDX license identifier>
+     */
+    ```
+
+    For contributions owned by Qualcomm Innovation Center, Inc., use:
+
+    ```c
+    /*
+     * Copyright (c) <year> Qualcomm Innovation Center, Inc. All Rights Reserved.
+     * SPDX-License-Identifier: BSD-3-Clause
+     */
+    ```
+
 1. Commit your changes using the [DCO](https://developercertificate.org/). You can attest to the DCO by commiting with the **-s** or **--signoff** options or manually adding the "Signed-off-by":
 
     ```bash
