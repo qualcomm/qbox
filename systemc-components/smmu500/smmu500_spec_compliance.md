@@ -52,8 +52,8 @@ behavior.
 | CB_CONTEXTIDR | Stored | |
 | CB_PRRR_MAIR0 | Stored | Memory attribute registers present but not used in translation |
 | CB_NMRR_MAIR1 | Stored | |
-| CB_FSR | Functional | TF/AFF/PF/EF/ASF classification, MULTI latching, W1C, and context IRQ |
-| CB_FSRRESTORE | Stored | Exists at correct offset |
+| CB_FSR | Functional | Format follows CBA2R.VA64 even with no pending fault; TF/AFF/PF/EF/ASF classification, MULTI latching, W1C, and context IRQ |
+| CB_FSRRESTORE | Functional | Restores CB_FSR except Format and SS, which are preserved; the context IRQ is recomputed |
 | CB_FAR (LOW/HIGH) | Functional | Written on stage 2 faults |
 | CB_FSYNR0 | Functional | PLVL, WNR, PNU, IND, NSATTR, ATOF, PTWF, AFR, and S1CBNDX are recorded for the first fault |
 | CB_FSYNR1 | Functional | MID/PID/BID are recorded from the optional TLM transaction-attributes extension |
@@ -151,8 +151,15 @@ The S2CR.TYPE field (bits [17:16]) is checked:
 
 SGFSR and NSGFSR ICF, USF, and SMCF implement independent write-1-to-clear
 behavior. CB_FSR fault status bits also implement write-1-to-clear semantics;
-clearing the last fault deasserts the context IRQ. The FSRRESTORE companion
-registers have no special relationship to FSR.
+the recorded table format is retained when status bits are cleared, and clearing
+the last fault deasserts the context IRQ. A write to FSRRESTORE
+restores the corresponding FSR value, except Format and SS, which are preserved.
+SS can only be cleared through RESUME.
+
+The FSR format field tracks CBA2R.VA64 when software configures a context bank,
+so an idle AArch64 context reads as `0x400` without reporting a fault. The
+configured FSR reset value remains zero; this format state is not a reset-value
+override.
 
 ### 3.4 Read-Only / Write-Only Register Enforcement
 
@@ -325,9 +332,10 @@ Out-of-range or non-canonical addresses raise CB_FSR.ASF.
 ### 4.3 Fault Handling
 
 The model classifies the main synchronous translation fault types into
-CB_FSR.TF, AFF, PF, EF, and ASF, records first-fault syndrome state, and latches
-CB_FSR.MULTI on later faults. It does not model stalled-fault delivery or
-resume behavior, and FSRRESTORE remains storage-only.
+CB_FSR.TF, AFF, PF, EF, and ASF, reports the configured V7L/V8L format in FSR,
+records the first fault's syndrome state, and latches CB_FSR.MULTI on later
+faults. It does not model stalled-fault delivery or
+resume behavior. FSRRESTORE writes restore FSR status, excluding SS.
 
 ### 4.4 Security-Banked Global Fault Handling
 
