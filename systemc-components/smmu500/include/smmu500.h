@@ -1180,7 +1180,7 @@ private:
         if (req->stage == 1) {
             attrs |= extract32(tableattrs, 0, 2) << 11;
             attrs |= extract32(tableattrs, 3, 1) << 5;
-            if (0 && extract32(tableattrs, 2, 1)) {
+            if (extract32(tableattrs, 2, 1)) {
                 attrs &= ~(1 << 4);
             }
         }
