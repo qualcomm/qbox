@@ -22,3 +22,23 @@ jobs:
     permissions:
       contents: read
       security-events: write
+
+  qc-copyright:
+    name: Qualcomm Copyright Check
+    # New files from qualcomm org members need the Qualcomm copyright; repolinter accepts any copyright from others.
+    if: contains(fromJSON('["MEMBER", "OWNER"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          fail=0
+          for f in $(git diff --name-only --diff-filter=A HEAD^ -- '*.py' '*.c' '*.cc' '*.cpp' '*.h' '*.sh'); do
+            head -n 60 "$f" | grep -qiE '(Copyright|©).*(Qualcomm Innovation Center, Inc|Qualcomm Technologies, Inc)|Copyright (\(c\)|©) (20(1[2-9]|2[0-2])(-|,|\s)*)+ The Linux Foundation' ||
+              { echo "::error file=$f::new files need a Qualcomm copyright"; fail=1; }
+          done
+          exit $fail
