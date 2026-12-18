@@ -229,6 +229,31 @@ void smmu500<BUSWIDTH>::before_end_of_elaboration()
         for (unsigned int i = 0; i < p_num_cb; i++) smmu500_update_ctx_irq(i);
     });
 
+    /* FSRRESTORE cannot change the FSR Format or SS fields. */
+    SMMU_CB_FSRRESTORE.post_write([this](TXN(txn)) {
+        const auto access = SMMU_CB_FSRRESTORE.decode_access(txn);
+        if (!access || access.indices.size() != 1 || access.indices[0] >= p_num_cb) return;
+        const unsigned int cb = static_cast<unsigned int>(access.indices[0]);
+        constexpr uint32_t preserved_mask = CB_FSR_FORMAT_MASK | (1u << 30);
+        const uint32_t current_fsr = static_cast<uint32_t>(SMMU_CB_FSR[cb]);
+        const uint32_t restore_value = transaction_data_u32(txn);
+        SMMU_CB_FSR[cb] = (restore_value & ~preserved_mask) | (current_fsr & preserved_mask);
+        smmu500_update_ctx_irq(cb);
+    });
+
+    /* FSR reports the configured translation format even when no fault is pending. */
+    SMMU_CBA2R.post_write([this](TXN(txn)) {
+        const auto access = SMMU_CBA2R.decode_access(txn);
+        if (!access || access.indices.size() != 1 || access.byte_offset % sizeof(uint32_t) != 0 ||
+            access.indices[0] >= p_num_cb) {
+            return;
+        }
+        const unsigned int cb = static_cast<unsigned int>(access.indices[0]);
+        const uint32_t format = SMMU_CBA2R[cb][CBA2R_VA64] ? CB_FSR_FORMAT_V8L : CB_FSR_FORMAT_V7L;
+        const uint32_t fsr = static_cast<uint32_t>(SMMU_CB_FSR[cb]);
+        SMMU_CB_FSR[cb] = (fsr & ~CB_FSR_FORMAT_MASK) | format;
+    });
+
     /* TLBIASID post_write - TLB flush by value */
     SMMU_CB_TLBIASID.post_write([this](TXN(txn)) {
         const auto access = SMMU_CB_TLBIASID.decode_access(txn);

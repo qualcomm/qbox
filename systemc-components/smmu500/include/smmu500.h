@@ -156,6 +156,9 @@ private:
     static constexpr uint32_t CB_FSR_PF_MASK = 1u << 3;
     static constexpr uint32_t CB_FSR_EF_MASK = 1u << 4;
     static constexpr uint32_t CB_FSR_ASF_MASK = 1u << 7;
+    static constexpr uint32_t CB_FSR_FORMAT_MASK = 3u << 9;
+    static constexpr uint32_t CB_FSR_FORMAT_V7L = 1u << 9;
+    static constexpr uint32_t CB_FSR_FORMAT_V8L = 2u << 9;
     static constexpr uint32_t CB_FSR_MULTI_MASK = 1u << 31;
     static constexpr uint32_t CB_FSR_FAULT_MASK = CB_FSR_TF_MASK | CB_FSR_AFF_MASK | CB_FSR_PF_MASK | CB_FSR_EF_MASK |
                                                   CB_FSR_ASF_MASK;
@@ -775,6 +778,12 @@ private:
         const uint32_t old_fsr = static_cast<uint32_t>(SMMU_CB_FSR[cb]);
         const bool multiple = (old_fsr & CB_FSR_FAULT_MASK) != 0;
         uint32_t new_fsr = old_fsr | smmu500_fault_status(req->fault);
+        if (!multiple) {
+            unsigned int format_cb = cb;
+            if (req->stage == 2 && req->nested && req->s2_cb < p_num_cb) format_cb = req->s2_cb;
+            const uint32_t format = SMMU_CBA2R[format_cb][CBA2R_VA64] ? CB_FSR_FORMAT_V8L : CB_FSR_FORMAT_V7L;
+            new_fsr = (new_fsr & ~CB_FSR_FORMAT_MASK) | format;
+        }
         if (multiple) new_fsr |= CB_FSR_MULTI_MASK;
         SMMU_CB_FSR[cb] = new_fsr;
         req->err = true;

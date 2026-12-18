@@ -73,7 +73,7 @@ public:
     gs::gs_field<uint32_t> CBAR_VMID;
     gs::gs_field<uint32_t> CBAR_S2_CBNDX;
     gs::gs_field<uint32_t> CBAR_TYPE;
-    gs::gs_register<uint32_t> SMMU_CBA2R;
+    reg_bank SMMU_CBA2R;
     gs::gs_field<uint32_t> CBA2R_VA64;
     gs::gs_register<uint32_t> SMMU_GATS1PR;
     gs::gs_register<uint32_t> SMMU_GATS1PR_H;
@@ -207,7 +207,7 @@ public:
         , CBAR_VMID(SMMU_CBAR, SMMU_CBAR.get_regname() + ".VMID", 0, 8)
         , CBAR_S2_CBNDX(SMMU_CBAR, SMMU_CBAR.get_regname() + ".S2_CBNDX", 8, 8)
         , CBAR_TYPE(SMMU_CBAR, SMMU_CBAR.get_regname() + ".TYPE", 16, 2)
-        , SMMU_CBA2R("SMMU_CBA2R", "smmu500.SMMU_CBA2R", 0x1800, 128)
+        , SMMU_CBA2R("SMMU_CBA2R", "smmu500.SMMU_CBA2R", 0x1800, CB_BANK_COUNT)
         , CBA2R_VA64(SMMU_CBA2R, SMMU_CBA2R.get_regname() + ".VA64", 0, 1)
         , SMMU_GATS1PR("SMMU_GATS1PR", "smmu500.SMMU_GATS1PR", 0x110, 1)
         , SMMU_GATS1PR_H("SMMU_GATS1PR_H", "smmu500.SMMU_GATS1PR_H", 0x114, 1)
