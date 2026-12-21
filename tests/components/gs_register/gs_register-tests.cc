@@ -411,6 +411,14 @@ TEST_BENCH(RegisterTestBench, test_registers)
     m_initiator.do_read<uint64_t>(STATUS64_ADDR, read_value_64);
     ASSERT_EQ(read_value_64, write_value_64); // 0x0ULL mask will be applied in pre_pread callback, so the value of the
                                               // register shouldn't change at write
+
+    SCP_DEBUG(()) << "test register to register assignment";
+    CMD0.set_mask(gs::gs_full_mask<uint32_t>());
+    CMD0 = 0xA5A5A5A5UL;
+    ALIAS_A = 0x0UL;
+    ALIAS_A = CMD0;
+    uint32_t copied_value = ALIAS_A;
+    ASSERT_EQ(copied_value, 0xA5A5A5A5UL);
 }
 
 TEST_BENCH(RegisterTestBench, test_registers_bank)

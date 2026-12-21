@@ -696,8 +696,8 @@ public:
         TYPE field_mask = gs_mask_for_field<TYPE>(start, length);
         sc_assert((value & ~field_mask) == 0);
         TYPE mask = static_cast<TYPE>(field_mask << start);
-        m_reg &= static_cast<TYPE>(~mask);
-        m_reg |= static_cast<TYPE>((value & field_mask) << start);
+        m_reg = static_cast<TYPE>((static_cast<TYPE>(m_reg) & static_cast<TYPE>(~mask)) |
+                                  ((value & field_mask) << start));
     }
     operator TYPE()
     {
