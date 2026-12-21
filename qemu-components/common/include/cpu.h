@@ -172,6 +172,7 @@ protected:
     std::shared_ptr<gs::tlm_quantumkeeper_extended> m_qk;
     std::atomic<bool> m_finished = false;
     std::atomic<bool> m_started = false;
+    bool m_loop_stepped = false; // used for co-routines
     std::atomic<ResetState> m_resetting{ ResetState::none };
     gs::async_event m_start_reset_done_ev;
 
@@ -435,13 +436,14 @@ protected:
     void run_cpu_loop()
     {
         auto last_vclock = m_inst.get().get_virtual_clock();
+        m_loop_stepped = false;
         m_cpu.loop();
         /*
          * Workaround in icount mode: sometimes, the CPU does not execute
          * on the first call of run_loop(). Give it a second chance.
          */
         for (int i = 0; i < m_inst.number_devices(); i++) {
-            if ((m_inst.get().get_virtual_clock() == last_vclock) && (m_cpu.can_run())) {
+            if ((!m_loop_stepped || m_inst.get().get_virtual_clock() == last_vclock) && (m_cpu.can_run())) {
                 m_cpu.loop();
             } else
                 break;
@@ -487,6 +489,7 @@ protected:
         if (!m_started) return;
 
         if (m_coroutines) {
+            m_loop_stepped = true;
             m_inst.get().coroutine_yield();
         } else {
             std::lock_guard<std::mutex> lock(m_can_delete);
