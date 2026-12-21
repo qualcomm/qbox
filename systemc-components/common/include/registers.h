@@ -596,7 +596,7 @@ public:
     void operator=(TYPE value) { proxy_data<TYPE>::set(value); }
     operator TYPE() { return proxy_data<TYPE>::get(); }
 
-    void operator=(gs_register<TYPE>& other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get()); }
+    void operator=(gs_register<TYPE>& other) { proxy_data<TYPE>::set(static_cast<TYPE>(other)); }
     void operator+=(TYPE other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get() + other); }
     void operator-=(TYPE other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get() - other); }
     void operator/=(TYPE other)
