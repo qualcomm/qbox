@@ -6,6 +6,8 @@
 
 #include "gs_register-bench.h"
 #include <cci/utils/broker.h>
+#include <limits>
+#include <type_traits>
 
 #define REG_MEM_ADDR  0x0UL
 #define REG_MEM_SZ    0x10000UL
@@ -1026,6 +1028,42 @@ TEST_BENCH(RegisterTestBench, test_registers_bank_extras)
     // at 0x1000). Only reg_memory should service it - no callbacks fire.
     m_initiator.do_write<uint32_t>(0x1004UL, 0x66666666UL);
     ASSERT_EQ(shadow_hits, sh_before_oor);
+}
+
+// gs_full_mask must be usable at compile time and have every bit of the type set.
+static_assert(gs::gs_full_mask<uint8_t>() == 0xFFU, "uint8_t full mask");
+static_assert(gs::gs_full_mask<uint16_t>() == 0xFFFFU, "uint16_t full mask");
+static_assert(gs::gs_full_mask<uint32_t>() == 0xFFFFFFFFUL, "uint32_t full mask");
+static_assert(gs::gs_full_mask<uint64_t>() == 0xFFFFFFFFFFFFFFFFULL, "uint64_t full mask");
+
+TEST(gs_full_mask, all_bits_set)
+{
+    EXPECT_EQ(gs::gs_full_mask<uint8_t>(), std::numeric_limits<uint8_t>::max());
+    EXPECT_EQ(gs::gs_full_mask<uint16_t>(), std::numeric_limits<uint16_t>::max());
+    EXPECT_EQ(gs::gs_full_mask<uint32_t>(), std::numeric_limits<uint32_t>::max());
+    EXPECT_EQ(gs::gs_full_mask<uint64_t>(), std::numeric_limits<uint64_t>::max());
+
+    // every bit position is set, and the mask has no bits beyond the type's width
+    EXPECT_EQ(static_cast<uint64_t>(gs::gs_full_mask<uint8_t>()), 0xFFULL);
+    EXPECT_EQ(static_cast<uint64_t>(gs::gs_full_mask<uint16_t>()), 0xFFFFULL);
+    EXPECT_EQ(static_cast<uint64_t>(gs::gs_full_mask<uint32_t>()), 0xFFFFFFFFULL);
+}
+
+TEST(gs_full_mask, usable_as_constant_expression)
+{
+    // a template argument must be a constant expression
+    constexpr uint32_t m32 = gs::gs_full_mask<uint32_t>();
+    EXPECT_EQ((std::integral_constant<uint32_t, gs::gs_full_mask<uint32_t>()>::value), m32);
+    EXPECT_EQ((std::integral_constant<uint64_t, gs::gs_full_mask<uint64_t>()>::value), 0xFFFFFFFFFFFFFFFFULL);
+}
+
+TEST(gs_full_mask, field_mask_of_full_width)
+{
+    // gs_mask_for_field() relies on gs_full_mask() for a field spanning the whole register
+    EXPECT_EQ(gs::gs_mask_for_field<uint32_t>(0, 32), gs::gs_full_mask<uint32_t>());
+    EXPECT_EQ(gs::gs_mask_for_field<uint64_t>(0, 64), gs::gs_full_mask<uint64_t>());
+    EXPECT_EQ(gs::gs_mask_for_field<uint32_t>(0, 5), 0x1FUL);
+    EXPECT_EQ(gs::gs_mask_for_field<uint8_t>(0, 3), static_cast<uint8_t>(0x07));
 }
 
 int sc_main(int argc, char* argv[])

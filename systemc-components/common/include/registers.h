@@ -21,7 +21,6 @@
 #include <vector>
 #include <algorithm>
 #include <limits>
-#include <bitset>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -31,9 +30,9 @@
 namespace gs {
 
 template <typename T>
-static T gs_full_mask()
+static constexpr T gs_full_mask()
 {
-    return static_cast<T>(std::bitset<std::numeric_limits<T>::digits>(0).flip().to_ullong());
+    return static_cast<T>(~T{ 0 });
 }
 
 template <typename T>
