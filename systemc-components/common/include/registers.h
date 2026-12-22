@@ -21,7 +21,6 @@
 #include <vector>
 #include <algorithm>
 #include <limits>
-#include <bitset>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -31,9 +30,9 @@
 namespace gs {
 
 template <typename T>
-static T gs_full_mask()
+static constexpr T gs_full_mask()
 {
-    return static_cast<T>(std::bitset<std::numeric_limits<T>::digits>(0).flip().to_ullong());
+    return static_cast<T>(~T{ 0 });
 }
 
 template <typename T>
@@ -596,7 +595,7 @@ public:
     void operator=(TYPE value) { proxy_data<TYPE>::set(value); }
     operator TYPE() { return proxy_data<TYPE>::get(); }
 
-    void operator=(gs_register<TYPE>& other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get()); }
+    void operator=(gs_register<TYPE>& other) { proxy_data<TYPE>::set(static_cast<TYPE>(other)); }
     void operator+=(TYPE other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get() + other); }
     void operator-=(TYPE other) { proxy_data<TYPE>::set(proxy_data<TYPE>::get() - other); }
     void operator/=(TYPE other)
@@ -696,8 +695,8 @@ public:
         TYPE field_mask = gs_mask_for_field<TYPE>(start, length);
         sc_assert((value & ~field_mask) == 0);
         TYPE mask = static_cast<TYPE>(field_mask << start);
-        m_reg &= static_cast<TYPE>(~mask);
-        m_reg |= static_cast<TYPE>((value & field_mask) << start);
+        m_reg = static_cast<TYPE>((static_cast<TYPE>(m_reg) & static_cast<TYPE>(~mask)) |
+                                  ((value & field_mask) << start));
     }
     operator TYPE()
     {
