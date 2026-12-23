@@ -65,6 +65,7 @@ generic_lua_model::generic_lua_model(sc_core::sc_module_name _name, gs::reg_rout
     target_socket.register_get_direct_mem_ptr(this, &generic_lua_model::get_direct_mem_ptr);
     initiator_socket.register_invalidate_direct_mem_ptr(this, &generic_lua_model::invalidate_direct_mem_ptr);
 
+    index_config_children();
     dispatch(std::string(this->name()));
 
     for (uint32_t i = 0; i < target_signal_sockets.size(); i++) {
@@ -162,6 +163,35 @@ void generic_lua_model::invalidate_direct_mem_ptr(sc_dt::uint64 start, sc_dt::ui
     return;
 }
 
+void generic_lua_model::index_config_children()
+{
+    const std::string root = std::string(name()) + ".";
+    const auto presets = gs::sc_cci_values_with_prefix(m_broker, root);
+    // Enumerate the broker once instead of once per action/register.
+    for (const auto& preset : presets) {
+        const auto& path = preset.first;
+        size_t begin = root.size();
+        while (true) {
+            const size_t end = path.find('.', begin);
+            m_config_children[path.substr(0, begin - 1)].push_back(path.substr(begin, end - begin));
+            if (end == std::string::npos) break;
+            begin = end + 1;
+        }
+    }
+    for (auto& entry : m_config_children) {
+        auto& children = entry.second;
+        std::sort(children.begin(), children.end());
+        children.erase(std::unique(children.begin(), children.end()), children.end());
+    }
+}
+
+const std::vector<std::string>& generic_lua_model::config_children(const std::string& path) const
+{
+    static const std::vector<std::string> empty;
+    const auto it = m_config_children.find(path);
+    return it == m_config_children.end() ? empty : it->second;
+}
+
 void generic_lua_model::dispatch(const std::string& _name)
 {
     if (_name.empty()) {
@@ -176,10 +206,10 @@ void generic_lua_model::dispatch(const std::string& _name)
     set_data_and_signals_actions_from_cci(_name, sos_data, sos_signals);
     m_start_of_sim_ts_ns.push_back(std::make_pair(sos_data, sos_signals));
 
-    auto children = gs::sc_cci_children(this->name());
+    const auto& children = config_children(this->name());
     for (std::string s : children) {
         if (s.rfind(".registers") == (s.size() - std::string(".registers").size())) {
-            auto reg_children = gs::sc_cci_children(std::string(_name + ".registers").c_str());
+            const auto& reg_children = config_children(_name + ".registers");
             for (std::string rs : reg_children) {
                 std::string reg_name;
                 uint64_t address;
@@ -200,19 +230,19 @@ void generic_lua_model::dispatch(const std::string& _name)
                     if (gs::cci_get<uint32_t>(m_broker, cci_registers_name + ".default", default_value)) {
                         is_default_value_set = true;
                     }
-                    if (!gs::sc_cci_children(std::string(cci_registers_name + ".on_pre_read").c_str()).empty()) {
+                    if (!config_children(cci_registers_name + ".on_pre_read").empty()) {
                         dispatch_registers_cb_actions(cci_registers_name + ".on_pre_read", reg_name, address, reg_mask,
                                                       is_default_value_set, default_value, actions::PRE_READ);
                     }
-                    if (!gs::sc_cci_children(std::string(cci_registers_name + ".on_pre_write").c_str()).empty()) {
+                    if (!config_children(cci_registers_name + ".on_pre_write").empty()) {
                         dispatch_registers_cb_actions(cci_registers_name + ".on_pre_write", reg_name, address, reg_mask,
                                                       is_default_value_set, default_value, actions::PRE_WRITE);
                     }
-                    if (!gs::sc_cci_children(std::string(cci_registers_name + ".on_post_read").c_str()).empty()) {
+                    if (!config_children(cci_registers_name + ".on_post_read").empty()) {
                         dispatch_registers_cb_actions(cci_registers_name + ".on_post_read", reg_name, address, reg_mask,
                                                       is_default_value_set, default_value, actions::POST_READ);
                     }
-                    if (!gs::sc_cci_children(std::string(cci_registers_name + ".on_post_write").c_str()).empty()) {
+                    if (!config_children(cci_registers_name + ".on_post_write").empty()) {
                         dispatch_registers_cb_actions(cci_registers_name + ".on_post_write", reg_name, address,
                                                       reg_mask, is_default_value_set, default_value,
                                                       actions::POST_WRITE);
@@ -220,7 +250,7 @@ void generic_lua_model::dispatch(const std::string& _name)
                 }
             }
         } else if (s.rfind(".signals") == (s.size() - std::string(".signals").size())) {
-            auto sig_children = gs::sc_cci_children(std::string(_name + ".signals").c_str());
+            const auto& sig_children = config_children(_name + ".signals");
             for (std::string ss : sig_children) {
                 if (std::count_if(ss.begin(), ss.end(), [](unsigned char c) { return std::isdigit(c); })) {
                     std::string cci_signals_name = _name + ".signals." + ss;
@@ -232,10 +262,10 @@ void generic_lua_model::dispatch(const std::string& _name)
                         target_signal_sockets.emplace_back_with_name(sig_name.c_str());
                         sig_num = target_signal_sockets.size() - 1;
                     }
-                    if (!gs::sc_cci_children(std::string(cci_signals_name + ".on_true").c_str()).empty()) {
+                    if (!config_children(cci_signals_name + ".on_true").empty()) {
                         dispatch_signals_actions(cci_signals_name + ".on_true", sig_num, true);
                     }
-                    if (!gs::sc_cci_children(std::string(cci_signals_name + ".on_false").c_str()).empty()) {
+                    if (!config_children(cci_signals_name + ".on_false").empty()) {
                         dispatch_signals_actions(cci_signals_name + ".on_false", sig_num, false);
                     }
                 }
@@ -270,13 +300,11 @@ void generic_lua_model::dispatch_registers_cb_actions(const std::string& cci_nam
 
 void generic_lua_model::bind_register(register_info_t& regs_info)
 {
-    auto reg_it = std::find_if(m_registers.begin(), m_registers.end(), [&](const auto& info) {
-        return info.reg_ptr && (info.reg_ptr->get_regname() == regs_info.reg_name);
-    });
-    bool reg_found = (reg_it != m_registers.end());
+    auto reg_it = m_registers_by_name.find(regs_info.reg_name);
+    bool reg_found = (reg_it != m_registers_by_name.end());
     reg_ptr_t reg;
     if (reg_found) {
-        reg = reg_it->reg_ptr;
+        reg = reg_it->second;
         if (reg->get_offset() != regs_info.address) {
             SCP_FATAL(()) << "Using the same register name: " << regs_info.reg_name
                           << " with different register address: 0x" << std::hex << regs_info.address
@@ -292,6 +320,7 @@ void generic_lua_model::bind_register(register_info_t& regs_info)
         cci_set<uint64_t>(reg_size_str, 1);
         m_reg_router->initiator_socket.bind(*reg);
         m_reg_router->rename_last(reg_target_socket_name);
+        m_registers_by_name.emplace(regs_info.reg_name, reg);
     }
     regs_info.reg_ptr = reg;
     m_registers.push_back(regs_info);
@@ -300,7 +329,7 @@ void generic_lua_model::bind_register(register_info_t& regs_info)
 void generic_lua_model::set_data_and_signals_actions_from_cci(const std::string& cci_name, data_t& data,
                                                               signals_t& signals)
 {
-    auto children = gs::sc_cci_children(cci_name.c_str());
+    const auto& children = config_children(cci_name);
     if (children.empty()) return;
     for (std::string s : children) {
         if (std::count_if(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) {
@@ -342,7 +371,7 @@ void generic_lua_model::set_data_and_signals_actions_from_cci(const std::string&
  */
 void generic_lua_model::set_reg_mask_and_value_actions_from_cci(const std::string& cci_name, register_info_t& regs_info)
 {
-    auto children = gs::sc_cci_children(cci_name.c_str());
+    const auto& children = config_children(cci_name);
     if (children.empty()) return;
     for (std::string s : children) {
         if (std::count_if(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) {

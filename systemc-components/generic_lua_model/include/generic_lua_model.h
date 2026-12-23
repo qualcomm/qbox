@@ -119,6 +119,8 @@ protected:
     void before_end_of_elaboration() override;
     void start_of_simulation() override;
     void dispatch(const std::string& _name);
+    void index_config_children();
+    const std::vector<std::string>& config_children(const std::string& path) const;
     void set_data_and_signals_actions_from_cci(const std::string& cci_name, data_t& data, signals_t& signals);
     void set_reg_mask_and_value_actions_from_cci(const std::string& cci_name, register_info_t& regs_info);
     void dispatch_signals_actions(const std::string& cci_name, uint32_t sig_num, bool sig_val);
@@ -172,6 +174,9 @@ private:
     gs::reg_router<>* m_reg_router;
     gs::gs_memory<>* m_reg_memory;
     std::vector<register_info_t> m_registers;
+    std::unordered_map<std::string, reg_ptr_t> m_registers_by_name;
+    // Constructor-local snapshot of declarative children, not a global broker cache.
+    std::unordered_map<std::string, std::vector<std::string>> m_config_children;
     std::unordered_map<uint32_t, std::unordered_map<bool, reactions_t>> m_signals;
     std::vector<reactions_t> m_start_of_sim_ts_ns;
     uint64_t m_base_addr;
