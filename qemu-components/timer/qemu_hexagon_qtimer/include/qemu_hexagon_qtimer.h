@@ -28,9 +28,14 @@ protected:
     cci::cci_param<unsigned int> p_frame_stride;
     cci::cci_param<uint32_t> p_freq_hz;
     cci::cci_param<uint32_t> p_freq_scale;
-    /* One cnttid register covers 8 frames (4 bits/nibble per frame in a 32-bit register).
-     * Number of cnttid registers = ceil(nr_frames / 8). */
-    std::vector<std::unique_ptr<cci::cci_param<unsigned int>>> p_cnttid;
+    /*
+     * One cnttid register covers 8 frames (4 bits per frame in a 32-bit
+     * register), so there are ceil(nr_frames / 8) of them.  When one is not
+     * set the timer derives it from nr_frames and nr_views.
+     */
+    std::vector<std::unique_ptr<cci::cci_param<uint32_t>>> p_cnttid;
+
+    static constexpr uint32_t CNTTID_DERIVED = UINT32_MAX;
 
 public:
     QemuTargetSocket<> socket;
@@ -62,12 +67,12 @@ public:
         , view_socket("mem_view", inst)
         , irq("irq", p_nr_frames.get_value(), [](const char* n, size_t i) { return new QemuInitiatorSignalSocket(n); })
     {
-        /* 4 bits (one nibble) per frame in a 32-bit cnttid register -> 8 frames per register */
         unsigned int nr_cnttid = (p_nr_frames.get_value() + 7) / 8;
         for (unsigned int i = 0; i < nr_cnttid; ++i) {
-            p_cnttid.push_back(std::make_unique<cci::cci_param<unsigned int>>(
-                std::string("cnttid_") + std::to_string(i), (i == 0) ? 0x11u : 0x0u,
-                std::string("Value of cnttid_") + std::to_string(i)));
+            p_cnttid.push_back(std::make_unique<cci::cci_param<uint32_t>>(
+                std::string("cnttid_") + std::to_string(i), CNTTID_DERIVED,
+                std::string("Value of the cnttid_") + std::to_string(i) +
+                    " register (0xffffffff: derive it from nr_frames and nr_views)"));
         }
     }
 
@@ -78,10 +83,10 @@ public:
         m_dev.set_prop_int("nr_frames", p_nr_frames);
         m_dev.set_prop_int("nr_views", p_nr_views);
         m_dev.set_prop_int("frame_stride", p_frame_stride);
-        m_dev.set_prop_int("freq", p_freq_hz.get_value());
+        m_dev.set_prop_int("freq-hz", p_freq_hz.get_value());
         m_dev.set_prop_int("freq-scale", p_freq_scale.get_value());
-        for (unsigned int i = 0; i < p_cnttid.size(); ++i) {
-            m_dev.set_prop_int((std::string("cnttid_") + std::to_string(i)).c_str(), *p_cnttid[i]);
+        for (size_t i = 0; i < p_cnttid.size(); ++i) {
+            m_dev.set_prop_int(("cnttid_" + std::to_string(i)).c_str(), p_cnttid[i]->get_value());
         }
     }
 
