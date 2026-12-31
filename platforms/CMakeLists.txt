@@ -18,6 +18,17 @@ target_link_libraries(platforms-vp
     qbox-common
 )
 
+if(APPLE)
+    add_custom_command(
+        TARGET platforms-vp
+        POST_BUILD
+        COMMAND codesign
+            --entitlements "${libqemu_SOURCE_DIR}/accel/hvf/entitlements.plist"
+            --force -s - $<TARGET_FILE:platforms-vp>
+        COMMENT "Applying HVF entitlements to $<TARGET_FILE:platforms-vp>"
+    )
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "/etc/lsb-release")
     file(STRINGS "/etc/lsb-release" LSB_RELEASE_CONTENT REGEX "DISTRIB_ID.*Ubuntu")
     if(LSB_RELEASE_CONTENT)
